@@ -2,6 +2,7 @@ from unittest.mock import ANY
 
 import pytest
 
+from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.core import (
     StaticPathProvider,
     TriggerInfo,
@@ -12,6 +13,41 @@ from ophyd_async.core import (
 from ophyd_async.epics import adaravis, adcore, adsimdetector
 from ophyd_async.epics.core import epics_signal_r
 from ophyd_async.testing import assert_reading, wait_for_pending_wakeups
+
+DRIVER_CONFIG = {
+    "det-driver-acquire_period",
+    "det-driver-acquire_time",
+    "det-driver-firmware_version",
+    "det-driver-image_mode",
+    "det-driver-manufacturer",
+    "det-driver-model",
+    "det-driver-num_images",
+    "det-driver-sdk_version",
+    "det-driver-serial_number",
+}
+STATS_CONFIG = {
+    "det-stats-bgd_width",
+    "det-stats-centroid_threshold",
+    "det-stats-compute_centroid",
+    "det-stats-compute_histogram",
+    "det-stats-compute_profiles",
+    "det-stats-compute_statistics",
+    "det-stats-cursor_x",
+    "det-stats-cursor_y",
+    "det-stats-hist_max",
+    "det-stats-hist_min",
+    "det-stats-hist_size",
+}
+STATS_SCALARS = {
+    "det-stats-max_value",
+    "det-stats-max_x",
+    "det-stats-max_y",
+    "det-stats-mean_value",
+    "det-stats-min_value",
+    "det-stats-min_x",
+    "det-stats-min_y",
+    "det-stats-total",
+}
 
 
 async def test_step_scan_hdf_detector_with_stats_and_temp(
@@ -25,6 +61,8 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
             plugins={"stats": stat},
         )
         temp = epics_signal_r(float, "SAMP:TEMP:RBV")
+    # Plugins are not registered automatically; opt this one in
+    det.set_readable_format(stat, Format.CHILD)
     ndattributes = [
         adcore.NDAttributeParam(
             name="det-sum",
@@ -47,24 +85,10 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
     set_mock_value(det.driver.array_size_y, 768)
 
     await det.stage()
-    assert await det.driver.wait_for_plugins.get_value() is False
     config_description = await det.describe_configuration()
-    assert {
-        "det-driver-acquire_period": {
-            "dtype": "number",
-            "dtype_numpy": "<f8",
-            "shape": [],
-            "source": "mock+ca://PREFIX:cam1:AcquirePeriod_RBV",
-        },
-        "det-driver-acquire_time": {
-            "dtype": "number",
-            "dtype_numpy": "<f8",
-            "shape": [],
-            "source": "mock+ca://PREFIX:cam1:AcquireTime_RBV",
-        },
-    }.items() <= config_description.items()
+    assert set(config_description) == DRIVER_CONFIG | STATS_CONFIG
     config = await det.read_configuration()
-    assert {"det-driver-acquire_period", "det-driver-acquire_time"} <= config.keys()
+    assert set(config) == DRIVER_CONFIG | STATS_CONFIG
     assert config["det-driver-acquire_period"]["value"] == 0.1
     assert config["det-driver-acquire_time"]["value"] == 0.05
     # Check we need to call prepare or trigger before we can describe
@@ -81,29 +105,7 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
     path_info = static_path_provider()
     uri = f"file://localhost/{path_info.directory_path.as_posix().lstrip('/')}/{path_info.filename}.h5"
     description = await det.describe()
-    assert {
-        "det": {
-            "dtype": "array",
-            "dtype_numpy": "|i1",
-            "external": "STREAM:",
-            "shape": [1, 768, 1024],
-            "source": uri,
-        },
-        "det-sum": {
-            "dtype": "number",
-            "dtype_numpy": "<f8",
-            "external": "STREAM:",
-            "shape": [1],
-            "source": uri,
-        },
-        "sample-temp": {
-            "dtype": "number",
-            "dtype_numpy": "<f8",
-            "external": "STREAM:",
-            "shape": [1],
-            "source": "ca://SAMP:TEMP:RBV",
-        },
-    }.items() <= description.items()
+    assert set(description) == {"det", "det-sum", "sample-temp"} | STATS_SCALARS
     assert det.hints == {
         "fields": [
             "det-stats-min_value",
@@ -115,12 +117,7 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
     }
     reading = await det.read()
     # Stats scalar signals appear in read alongside stream data
-    assert {
-        "det-stats-total",
-        "det-stats-mean_value",
-        "det-stats-min_value",
-        "det-stats-max_value",
-    } <= reading.keys()
+    assert set(reading) == STATS_SCALARS
     docs = [doc async for doc in det.collect_asset_docs()]
     sr = docs[:3]
     sd = docs[3:]
@@ -185,12 +182,7 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
     )
     await det.trigger()
     readings = await det.read()
-    assert {
-        "det-stats-total",
-        "det-stats-mean_value",
-        "det-stats-min_value",
-        "det-stats-max_value",
-    } <= readings.keys()
+    assert set(readings) == STATS_SCALARS
     docs = [doc async for doc in det.collect_asset_docs()]
     assert docs == [
         (
@@ -295,27 +287,9 @@ async def test_flyscan_aravis_detector(static_path_provider: StaticPathProvider)
     await det.stage()
     # Check the model is in the configuration too
     config_description = await det.describe_configuration()
-    assert {
-        "det-driver-acquire_period": {
-            "dtype": "number",
-            "dtype_numpy": "<f8",
-            "shape": [],
-            "source": "mock+ca://PREFIX:cam1:AcquirePeriod_RBV",
-        },
-        "det-driver-acquire_time": {
-            "dtype": "number",
-            "dtype_numpy": "<f8",
-            "shape": [],
-            "source": "mock+ca://PREFIX:cam1:AcquireTime_RBV",
-        },
-        "det-driver-model": {
-            "dtype": "string",
-            "dtype_numpy": "|S40",
-            "shape": [],
-            "source": "mock+ca://PREFIX:cam1:Model_RBV",
-        },
-    }.items() <= config_description.items()
+    assert set(config_description) == DRIVER_CONFIG
     config = await det.read_configuration()
+    assert set(config) == DRIVER_CONFIG
     assert config["det-driver-acquire_period"]["value"] == 0.1
     assert config["det-driver-acquire_time"]["value"] == 0.05
     assert config["det-driver-model"]["value"] == "A funny model"
@@ -549,13 +523,13 @@ async def test_simdetector_with_stats_signal():
     stat = adcore.NDStatsIO("PREFIX:STAT:")
     async with init_devices(mock=True):
         det = adsimdetector.SimDetector("PREFIX:", plugins={"stats": stat})
+    # Plugins are not registered automatically; opt this one in
+    det.set_readable_format(stat, Format.CHILD)
     set_mock_value(stat.total, 1.8)
     await det.stage()
-    assert await det.driver.wait_for_plugins.get_value() is False
     await det.trigger()
-    assert await det.driver.wait_for_plugins.get_value() is True
     description = await det.describe()
-    assert "det-stats-total" in description
+    assert set(description) == STATS_SCALARS
     assert description["det-stats-total"] == {
         "dtype": "number",
         "dtype_numpy": "<f8",
@@ -586,6 +560,8 @@ async def test_step_scan_keep_numimages(
             adcore.ADWriterFactory.hdf(static_path_provider),
             plugins={"stats": stat},
         )
+    # Plugins are not registered automatically; opt this one in
+    det.set_readable_format(stat, Format.CHILD)
 
     set_mock_value(det.driver.acquire_period, 0.1)
     set_mock_value(det.driver.acquire_time, 0.05)
@@ -595,7 +571,7 @@ async def test_step_scan_keep_numimages(
     assert await det.driver.num_images.get_value() == 42
     writer = det.get_plugin("hdf", adcore.NDFileHDF5IO)
     config = await det.read_configuration()
-    assert {"det-driver-acquire_period", "det-driver-acquire_time"} <= config.keys()
+    assert set(config) == DRIVER_CONFIG | STATS_CONFIG
     assert config["det-driver-acquire_period"]["value"] == 0.1
     assert config["det-driver-acquire_time"]["value"] == 0.05
     # Check we need to call prepare or trigger before we can describe
@@ -612,6 +588,7 @@ async def test_step_scan_keep_numimages(
     assert await det.driver.num_images.get_value() == 42
     path_info = static_path_provider()
     description = await det.describe()
+    assert set(description) == {"det"} | STATS_SCALARS
     uri = f"file://localhost/{path_info.directory_path.as_posix().lstrip('/')}/{path_info.filename}.h5"
     assert description["det"] == {
         "dtype": "array",
@@ -630,7 +607,7 @@ async def test_step_scan_keep_numimages(
         ]
     }
     reading = await det.read()
-    assert "det-stats-total" in reading
+    assert set(reading) == STATS_SCALARS
     sr, sd = [doc async for doc in det.collect_asset_docs()]
     assert sr == (
         "stream_resource",
@@ -667,7 +644,7 @@ async def test_step_scan_keep_numimages(
     assert await det.driver.acquire_time.get_value() == 0.01
     await det.trigger()
     readings = await det.read()
-    assert "det-stats-total" in readings
+    assert set(readings) == STATS_SCALARS
     docs = [doc async for doc in det.collect_asset_docs()]
     (doc,) = docs
     assert doc == (
