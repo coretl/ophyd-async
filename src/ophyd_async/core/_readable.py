@@ -434,6 +434,28 @@ class StandardReadable(
         ordered = {d: readables[d] for d in self._default_readables if d in readables}
         self._readables = ordered | readables
 
+    def get_config_signals(self) -> set[SignalR]:
+        """Return every `Signal` contributing to `read_configuration()`.
+
+        Recurses into children registered as
+        [](#StandardReadableFormat.CHILD), so a Device that registers a
+        sub-Device whole picks up whatever that sub-Device declares as
+        configuration.
+
+        Unlike [](#walk_config_signals) this reads the registry rather than
+        calling `read_configuration()`, so it does no I/O and includes
+        read-only `SignalR`s as well as `SignalRW`s.
+        """
+        signals: set[SignalR] = set()
+        for device, format in self._readables.items():
+            if format is StandardReadableFormat.CONFIG_SIGNAL:
+                signals.add(_as_signal_r(device))
+            elif format is StandardReadableFormat.CHILD and isinstance(
+                device, StandardReadable
+            ):
+                signals |= device.get_config_signals()
+        return signals
+
     def reset_readable_formats(self) -> None:
         """Put the formats back to those from the end of each Device's own construction.
 
