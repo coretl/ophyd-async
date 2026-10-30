@@ -1052,54 +1052,60 @@ async def test_collect_asset_docs_with_explicit_index(tmp_path):
 
 async def test_child_readable_config_signals_in_describe_configuration():
     """Child StandardReadable CONFIG_SIGNALs appear in describe_configuration."""
-    child = StandardReadable(name="child")
+    child = StandardReadable()
     config_sig = soft_signal_rw(float, initial_value=1.5, name="child-exposure")
-    child.add_readables([config_sig], Format.CONFIG_SIGNAL)
+    child.exposure = config_sig
+    child.set_readable_format(config_sig, Format.CONFIG_SIGNAL)
 
     det = StandardDetector(name="det")
-    det.add_readables([child], Format.CHILD)
+    det.child = child
+    det.set_readable_format(child, Format.CHILD)
     await det.prepare(TriggerInfo())
 
     config = await det.describe_configuration()
-    assert "child-exposure" in config
+    assert "det-child-exposure" in config
     reading = await det.read_configuration()
-    assert "child-exposure" in reading
-    assert reading["child-exposure"]["value"] == 1.5
+    assert "det-child-exposure" in reading
+    assert reading["det-child-exposure"]["value"] == 1.5
 
 
 async def test_child_readable_read_signals_in_read(tmp_path):
     """Child StandardReadable HINTED_SIGNALs appear in read/describe."""
-    child = StandardReadable(name="child")
+    child = StandardReadable()
     read_sig = soft_signal_rw(int, initial_value=99, name="child-counts")
-    child.add_readables([read_sig], Format.HINTED_SIGNAL)
+    child.counts = read_sig
+    child.set_readable_format(read_sig, Format.HINTED_SIGNAL)
 
     det = StandardDetector(name="det")
-    det.add_readables([child], Format.CHILD)
+    det.child = child
+    det.set_readable_format(child, Format.CHILD)
     det.add_detector_logics(StreamableOnlyDataLogic(tmp_path))
     await det.prepare(TriggerInfo())
 
     # The data logic describes its stream, the child describes its signal
     desc = await det.describe()
-    assert "child-counts" in desc
+    assert "det-child-counts" in desc
     assert "det" in desc
 
     reading = await det.read()
-    assert "child-counts" in reading
-    assert reading["child-counts"]["value"] == 99
+    assert "det-child-counts" in reading
+    assert reading["det-child-counts"]["value"] == 99
 
 
 async def test_child_readable_hints_merged(tmp_path):
     """Child StandardReadable hints are merged with data logic hints."""
-    child = StandardReadable(name="child")
+    child = StandardReadable()
     hinted_sig = soft_signal_rw(float, name="child-intensity")
-    child.add_readables([hinted_sig], Format.HINTED_SIGNAL)
+    child.intensity = hinted_sig
+    child.set_readable_format(hinted_sig, Format.HINTED_SIGNAL)
 
     det = StandardDetector(name="det")
-    det.add_readables([child], Format.CHILD)
+    det.child = child
+    det.set_readable_format(child, Format.CHILD)
     det.add_detector_logics(StreamableOnlyDataLogic(tmp_path))
 
     assert "fields" in det.hints
-    assert "child-intensity" in det.hints["fields"]
+    assert "det-child-intensity" in det.hints["fields"]
     assert "det" in det.hints["fields"]
 
 
