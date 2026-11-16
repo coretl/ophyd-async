@@ -55,6 +55,18 @@ class EigerTriggerLogic(DetectorTriggerLogic):
             deadtime=deadtime,
         )
 
+    async def prepare_start(self, num: int, livetime: float, deadtime: float):
+        # One edge starts all the images, which are then timed as for internal
+        deadtime = max(_MIN_DEADTIME, deadtime)
+        await _prepare_detector(
+            self.detector,
+            EigerTriggerMode.EDGE,
+            num_images=num,
+            num_triggers=1,
+            livetime=livetime,
+            deadtime=deadtime,
+        )
+
     async def prepare_edge(self, num: int, livetime: float):
         # One image per edge, frame_time only needs to leave room for readout
         await _prepare_detector(
