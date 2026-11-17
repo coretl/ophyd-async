@@ -9,6 +9,16 @@
 - The `prepare_single` data logic tier is removed, with `ReadableDataProvider`, `SignalDataProvider` and `adcore.PluginSignalDataLogic`: register a plugin scalar such as `NDStatsIO.total` as `HINTED_SIGNAL` instead.
 - The areaDetector driver and plugin classes declare their own read and configuration signals, so a plugin registered as a `CHILD` of an `AreaDetector` adds them to `read()` and `read_configuration()`.
 - `ADAcquireLogic` sets `WaitForPlugins` at `stage()`, from its new `wait_for_plugins` argument (default on), rather than `AreaDetector` hiding it.
+- `StandardDetector` is now a `StandardFlyable` whose `logic` is a `DetectorLogic` holding the trigger, acquire and data logics (see ADR 0026): build it in a `logic` `@cached_property` rather than passing logics to `__init__()`. `add_detector_logics()` is removed; use `DetectorLogic.with_device()` for an ad-hoc detector.
+- `DetectorAcquireLogic.start_acquiring()` and `wait_for_idle()` become one `acquire()`, an async generator that starts acquiring, yields once armed, then waits until idle. It must clean up what it started if it is closed at its `yield`.
+- A data logic inherits `UnboundedDataLogic` and implements one `start_provider()`, replacing `prepare_unbounded()` (see ADR 0025). `prepare()` raises if two serving data logics make the same datakey.
+- `DataProvider`, the new base of `StreamableDataProvider`, has an abstract `start_new_resources(origin)`. `make_stream_docs(collections_written, collections_per_event)` becomes `make_stream_docs(index)` and `make_datakeys(collections_per_event)` becomes `make_datakeys()`. `StreamResourceDataProvider` takes `collections_written` (was `collections_written_signal`) and `collections_per_event`, and loses `last_emitted`.
+- A registered signal with the same name as a datakey a serving data provider makes is left out of `read()` and `describe()`, so the provider's data replaces it.
+- `StandardDetector.events_to_kickoff` is removed: `kickoff()` requests the whole prepared scan, and a second `kickoff()` needs a new `prepare()` (see ADR 0026).
+- `kickoff()` during or after a `StandardDetector.trigger()` raises `TransitionError`. After a failed `trigger()`, `unstage()` and `stage()` the detector before using it again.
+- `TriggerInfo.number_of_events` must be positive.
+- `adcore.ADWriterFactory` factories take `always_enable`, default `False`: a plugin whose `EnableCallbacks` is off at the first `prepare()` sits out until the next `stage()`. Pass `always_enable=True` to keep the HDF writer always on.
+- A flyer cannot be prepared again until its fly (or a detector's `trigger()`) has completed.
 
 ### Migrating detectors
 
@@ -24,7 +34,7 @@ These names are removed with no deprecation period:
   ```
 
   For the old `hinted=False`, use `UNCACHED_SIGNAL`.
-- `SignalDataProvider` and `ReadableDataProvider`, with `DetectorDataLogic.prepare_single()`: a data logic that returned one from `prepare_single()` is deleted, and the signals it read are registered on the detector as above. `prepare_unbounded()` and `StreamableDataProvider` are unchanged.
+- `SignalDataProvider` and `ReadableDataProvider`, with `DetectorDataLogic.prepare_single()`: a data logic that returned one from `prepare_single()` is deleted, and the signals it read are registered on the detector as above.
 - `DetectorTriggerLogic.config_sigs()`: delete the method and register each signal it returned as configuration, on the detector or on the child that declares it. `get_deadtime()` still looks them up by signal.
 
   ```python
@@ -43,11 +53,16 @@ These names are removed with no deprecation period:
 
 - A `DeviceVector` or `DeviceMap` subclass that is also a `StandardReadable`, such as `class Writers(DeviceVector[Writer], StandardReadable)`, contributes each of its entries as `CHILD` after its own registered children, including entries a connector adds at connect. `set_readable_format()` on one of its entries raises `ValueError`, and a signal format for the container raises `TypeError`.
 - `get_readable_contributions(device)` yields what the verbs of a `StandardReadable` read, as `ReadableContribution`s: each registered child, with a `DeviceVector` or `DeviceMap` child replaced by its entries, then a readable container's own entries as `CHILD`.
+- `UnboundedDataLogic`, `DetectorLogic` and `DataProvider` in `ophyd_async.core`.
+- `TriggerInfo.flush_period`, the seconds between flushes of the data being written. `ADHDFDataLogic` sizes its HDF chunks from it (#1309).
+- A `StandardDetector` with no data logic can be kicked off.
 
 ### Fixed
 
 - A `DeviceVector` or `DeviceMap` subclass can add children before calling `super().__init__()`.
 - A connector finds the entry type of a `DeviceVector` or `DeviceMap` subclass whose base is a generic subclass, such as `class Lasers(MyVector[Laser])`.
+- `unstage()` now cancels a running `StandardDetector.trigger()`, and closes an acquisition that an externally triggered `prepare()` armed and nothing ran.
+- A data provider carried over to the next `prepare()` no longer includes collections written before it in its first stream datum.
 
 ## [0.23.0] - 2026-12-11
 
