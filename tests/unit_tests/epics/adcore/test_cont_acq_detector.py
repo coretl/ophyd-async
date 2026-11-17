@@ -351,7 +351,7 @@ async def test_uc9_continuous_acquisition_step_then_fly_scan(
     await det.trigger()
     await det.trigger()
     assert await cb.post_count.get_value() == 2
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert [name for name, _ in docs] == [
         "stream_resource",
         "stream_datum",
@@ -366,7 +366,7 @@ async def test_uc9_continuous_acquisition_step_then_fly_scan(
     assert await cb.post_count.get_value() == 6
     await det.kickoff()
     await det.complete()
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert [d[1]["indices"] for d in docs if d[0] == "stream_datum"] == [
         {"start": 2, "stop": 5}
     ]
