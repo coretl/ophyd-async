@@ -3,9 +3,11 @@ import warnings
 from collections.abc import (
     Awaitable,
     Callable,
+    Collection,
     Generator,
     Iterable,
     Iterator,
+    Mapping,
     Sequence,
 )
 from contextlib import contextmanager
@@ -21,7 +23,12 @@ from ._device_filler import _get_device_dict_child_datatype
 from ._protocol import AsyncConfigurable, AsyncReadable, AsyncStageable
 from ._signal import SignalR, SignalRW, walk_devices
 from ._standard_base import _StandardBase
-from ._utils import _gather_or_cancel_all, get_origin_class, merge_gathered_dicts
+from ._utils import (
+    _gather_or_cancel_all,
+    get_origin_class,
+    merge_dicts,
+    merge_gathered_dicts,
+)
 
 
 class StandardReadableFormat(Enum):
@@ -138,6 +145,17 @@ def _contributor_types(device: Device) -> set[type]:
     return types
 
 
+def _without_signals(
+    entries: Iterable[ReadableContribution], names: Collection[str]
+) -> list[ReadableContribution]:
+    """`entries` with the signals named in `names` left out."""
+    return [
+        entry
+        for entry in entries
+        if entry[1] is Format.CHILD or entry[0].name not in names
+    ]
+
+
 class _SealDefaultFormatsMeta(type(_StandardBase)):
     """Record the formats a `StandardReadable` was constructed with.
 
@@ -207,6 +225,10 @@ class StandardReadable(
         Callable[[], Awaitable[dict[str, DataKey]]], ...
     ] = ()
     _hints_funcs: tuple[Callable[[], Iterator[Hints]], ...] = ()
+    # The names of registered children that something else provides instead, by
+    # name so a child's own children are covered. Each is dropped from read() and
+    # describe() after checking it against the DataKey, and kept in hints.
+    _suppressed_datakeys_funcs: tuple[Callable[[], Mapping[str, DataKey]], ...] = ()
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -284,9 +306,17 @@ class StandardReadable(
                     pass
         return await merge_gathered_dicts(coros)
 
+    def _suppressed_datakeys(self) -> dict[str, DataKey]:
+        return merge_dicts(func() for func in self._suppressed_datakeys_funcs)
+
     async def __on_describe(self) -> dict[str, DataKey]:
-        """What the registered children contribute to `describe()`."""
+        """What the registered children contribute to `describe()`.
+
+        Every signal with a replacement is described too, to check the
+        replacement can stand in for it.
+        """
         coros = []
+        replacements = self._suppressed_datakeys()
         for entry in get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
@@ -301,12 +331,30 @@ class StandardReadable(
                     coros.append(signal.describe())
                 case (_, Format.CONFIG_SIGNAL):
                     pass
-        return await merge_gathered_dicts(coros)
+        datakeys = await merge_gathered_dicts(coros)
+        # A replacement needs the signal's dtype, and its shape or that shape with
+        # one extra leading dimension, e.g. one per collection of an event
+        mismatched = []
+        for key in sorted(datakeys.keys() & replacements.keys()):
+            signal, data = datakeys[key], replacements[key]
+            same_dtype = signal.get("dtype_numpy") == data.get("dtype_numpy")
+            same_shape = signal["shape"] in (data["shape"], data["shape"][1:])
+            if not (same_dtype and same_shape):
+                mismatched.append(key)
+        if mismatched:
+            raise ValueError(
+                f"{self.name}: duplicate datakeys {mismatched}: registered signals "
+                "with a different shape or dtype from the data that would replace "
+                "them, so rename one of them"
+            )
+        return {k: v for k, v in datakeys.items() if k not in replacements}
 
     async def __on_read(self) -> dict[str, Reading]:
         """What the registered children contribute to `read()`."""
         coros = []
-        for entry in get_readable_contributions(self):
+        suppressed = self._suppressed_datakeys()
+        entries = get_readable_contributions(self)
+        for entry in _without_signals(entries, suppressed):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncReadable):
@@ -320,7 +368,9 @@ class StandardReadable(
                     coros.append(signal.read(cached=False))
                 case (_, Format.CONFIG_SIGNAL):
                     pass
-        return await merge_gathered_dicts(coros)
+        readings = await merge_gathered_dicts(coros)
+        # Suppressed signals were left out, but not those read by a child
+        return {k: v for k, v in readings.items() if k not in suppressed}
 
     def __on_hints(self) -> Iterator[Hints]:
         """What the registered children contribute to `hints`."""

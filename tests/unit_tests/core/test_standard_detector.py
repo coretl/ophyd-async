@@ -553,10 +553,9 @@ async def test_collect_asset_docs_uses_trigger_observed_event(
 
     status = det.trigger()
     await wait_for_pending_wakeups()
-    await dl.collections_written.set(5)
+    set_collections_written(5)
     await wait_for_pending_wakeups()
     assert status.done
-    await dl.collections_written.set(0)
 
     docs = [doc async for doc in det.collect_asset_docs()]
     assert [name for name, _ in docs] == ["stream_resource", "stream_datum"]
