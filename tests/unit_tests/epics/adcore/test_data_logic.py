@@ -281,7 +281,7 @@ async def test_hdf_chunk_sized_from_flush_period(
     )
     assert await writer.num_frames_chunks.get_value() == expected_frames_per_chunk
     await det.kickoff()
-    (sr, *_) = [doc async for doc in det.collect_asset_docs(3)]
+    (sr, *_) = [doc async for doc in det.collect_asset_docs(3)]  # pyright: ignore[reportAttributeAccessIssue]
     await det.unstage()
     assert sr[0] == "stream_resource"
     assert sr[1]["parameters"]["chunk_shape"] == (
@@ -318,7 +318,7 @@ async def test_can_specify_different_uri_and_path(
     await det.stage()
     await det.prepare(TriggerInfo())
     await det.kickoff()
-    docs = [doc async for doc in det.collect_asset_docs(1)]
+    docs = [doc async for doc in det.collect_asset_docs(1)]  # pyright: ignore[reportAttributeAccessIssue]
     await det.unstage()
 
     # Make sure we set the write path to the directory_path attr from our path info
@@ -377,7 +377,7 @@ async def test_can_override_uri_with_different_path_semantics(
     await det.stage()
     await det.prepare(TriggerInfo())
     await det.kickoff()
-    docs = [doc async for doc in det.collect_asset_docs(1)]
+    docs = [doc async for doc in det.collect_asset_docs(1)]  # pyright: ignore[reportAttributeAccessIssue]
     await det.unstage()
 
     assert await writer.file_path.get_value() == f"{write_path}{expected_separator}"

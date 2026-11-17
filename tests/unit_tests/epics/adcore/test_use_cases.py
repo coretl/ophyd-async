@@ -126,7 +126,7 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
         "det-stats-min_value",
         "det-stats-max_value",
     } <= reading.keys()
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     sr = docs[:3]
     sd = docs[3:]
     assert sr == [
@@ -196,7 +196,7 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
         "det-stats-min_value",
         "det-stats-max_value",
     } <= readings.keys()
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     # Each prepare starts new resources in the same file, the indices carrying on
     new_sr, sd = docs[:3], docs[3:]
     assert new_sr == [(name, {**doc, "uid": ANY}) for name, doc in sr]
@@ -257,7 +257,7 @@ async def test_step_scan_tiff_detector(
     assert det.hints == {"fields": ["det"]}
     readings = await det.read()
     assert readings == {}
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     sr = docs[:1]
     sd = docs[1:]
     assert sr == [
@@ -349,11 +349,11 @@ async def test_flyscan_aravis_detector(static_path_provider: StaticPathProvider)
     await det.kickoff()
     status = det.complete()
     # Check it makes nothing
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert docs == []
     # Make 2 and 1/3 events and check they are produced
     set_mock_value(writer.num_captured, 7)
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     sr = docs[:1]
     assert docs == [
         (
@@ -383,7 +383,7 @@ async def test_flyscan_aravis_detector(static_path_provider: StaticPathProvider)
     assert not status.done
     # Update and check it completes
     set_mock_value(writer.num_captured, 15)
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert docs == [
         (
             "stream_datum",
@@ -410,7 +410,7 @@ async def test_flyscan_aravis_detector(static_path_provider: StaticPathProvider)
     # Completing starts a new resource in the same file, the indices carrying on
     status = det.complete()
     set_mock_value(writer.num_captured, 24)
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     new_sr = docs[:1]
     assert new_sr == [(name, {**doc, "uid": ANY}) for name, doc in sr]
     assert new_sr[0][1]["uid"] != sr[0][1]["uid"]
@@ -503,7 +503,7 @@ async def test_2_rois_with_hdf(tmp_path):
         },
     }
     assert det.hints == {"fields": ["det-roi1", "det-roi2"]}
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     sr = docs[0:4:2]
     sd = docs[1:5:2]
     assert sr == [
@@ -658,7 +658,7 @@ async def test_step_scan_keep_numimages(
     }
     assert det.hints == {"fields": ["det"]}
     assert await det.read() == {}
-    sr, sd = [doc async for doc in det.collect_asset_docs()]
+    sr, sd = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert sr == (
         "stream_resource",
         {
@@ -704,7 +704,7 @@ async def test_step_scan_keep_numimages(
     await det.trigger()
     readings = await det.read()
     assert "det-stats-total" not in readings
-    new_sr, new_sd = [doc async for doc in det.collect_asset_docs()]
+    new_sr, new_sd = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert new_sr[0] == "stream_resource"
     assert new_sr[1]["uid"] != sr[1]["uid"]
     assert new_sr[1]["parameters"]["chunk_shape"] == (1, 768, 1024)
@@ -795,7 +795,7 @@ async def test_kinetix_step_scan_with_averaging_filter(
     }
     assert det.hints == {"fields": ["det"]}
     await assert_reading(det, {})
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     sr = docs[:1]
     sd = docs[1:]
     assert sr == [
