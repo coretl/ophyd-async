@@ -105,8 +105,8 @@ class AravisDetector(AreaDetector[AravisDriverIO]):
         Camera input line to use for external triggers, defaults to `Line1`.
         Any trigger source the camera supports may be given as a string.
     :param plugins:
-        Additional areaDetector plugins to include. "proc" is reserved: use
-        proc_suffix instead.
+        areaDetector plugins to add, each registered as a readable. "proc" is
+        reserved: use proc_suffix instead.
     :param config_sigs: Additional signals to include in configuration
     :param name: Name for the detector device
     """
