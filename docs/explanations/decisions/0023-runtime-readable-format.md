@@ -44,15 +44,17 @@ every call.
 Making class-declared formats immutable, or adding a separate `StandardDynamicReadable`,
 was rejected: switching technique would then need a class change, and ophyd v1 users rely
 on mutability. Instead `reset_readable_formats` returns a Device to what it declared, so a
-plan can undo a change without recording it.
+plan can undo a change without recording it. It also resets every `StandardReadable` below
+it, looking through other Devices such as a `DeviceVector`, as resetting a parent is
+expected to reset what it contains.
 
 Formats are declared in annotations and by registration before and after
 `super().__init__()`. A metaclass `__call__` is the only point after all three, and
 `Device` already has a metaclass.
 
 The snapshot is per instance, so a parent's `__init__` that sets a format on a nested
-`StandardReadable` is a runtime change of that child, not a default: it is stored in settings
-and dropped by `reset_readable_formats`.
+`StandardReadable` is a runtime change of that child, not a default: it is dropped by
+`reset_readable_formats`.
 
 ### Format changes apply between runs, not within one
 
@@ -62,43 +64,52 @@ boundaries.
 
 ### Formats are stored with the values, but are not Settings
 
-A technique change wants values and formats together, so they share one file. Values stay
-flat, and one reserved key holds the format changes as `owner:child`, where `owner` is the
-path of the `StandardReadable` that owns the child, and `child` is its path from the owner:
+A technique change wants values and formats together, so they share one file. The file
+has a `version`, the values under `settings`, and the formats under `formats` as
+`owner:child`, where `owner` is the path of the `StandardReadable` that owns the child,
+and `child` is its path from the owner:
 
 ```yaml
-energy: 7.0
-<READABLE_FORMATS>:
+formats:
   energy: HINTED_SIGNAL
-  temperature: null
   mirror:pitch: CONFIG_SIGNAL
+settings:
+  energy: 7.0
+version: 1
 ```
 
-- `<` cannot begin a Python identifier, so no attribute path collides with a reserved key,
-  and it needs no YAML quoting. A root-owned child has no `owner:` prefix, which avoids the
-  `? '' :` form PyYAML emits for an empty key.
-- A flat key keeps the section one level deep, like the values, and `:` cannot appear in
-  a dotted path.
+- Top level keys that are not signal paths leave room to add to the snapshot later, and
+  `version` says which layout a file has. A file without `version` is from before
+  formats were stored: it is read as values only, and leaves formats alone.
+- A root-owned child has no `owner:` prefix, which avoids the `? '' :` form PyYAML emits
+  for an empty key. `:` cannot appear in a dotted path.
 - Keying by owner allows one child registered on two owners with different formats, and
   reaches nested children such as `driver.acquire_time` and `DeviceVector` elements.
 - A child outside its owner has no path from it, so it is warned about and not stored.
 - A config-only `store_snapshot` still stores formats, as they decide which signals are
   configuration.
-- A file without the key leaves formats alone, so no version marker is needed.
+- The device type is not stored: nothing at runtime would act on a mismatch, and it would
+  expose private module paths.
 
-### Only changes are stored, and applying resets to the class defaults first
+### Every format is stored, and applying replaces each registry with it
+
+Applying a snapshot gives each `StandardReadable` in the tree exactly the stored formats,
+so a facility level file configures a Device the same way whatever its class defaults
+are now. Like an autosave file holding defaults, a stored file no longer follows a later
+change to a class default: it has to be stored again.
 
 Rejected:
 
-- **Store every format, apply by replacing the registry with the stored one**: a file
-  saved by an older version would unregister a signal added to the class since, and undo
-  any change a later release made to a default format.
+- **Store only the changes since construction, and apply them over the class defaults**:
+  it follows changes to the defaults, but the same file can then give different formats
+  on different releases or beamlines, and the file does not show what a Device reports.
 - **Store every format, apply by merging it into the registry**: loading a file only sets
   the children it lists. If one technique's settings opt in a detector plugin, a file saved
   for a technique without that plugin does not list it, so loading that file afterwards
   leaves the plugin registered.
 
-Formats are applied after values, so a failed value write leaves them untouched.
+Formats are applied after values, so a failed value write leaves them untouched, and every
+format is checked before any is changed.
 
 ### A DeviceSnapshot holds typed values and formats, and Settings stays values only
 
@@ -107,12 +118,12 @@ and `apply_settings_if_different` need rules for them: whether a sub-Device's fo
 merge when applying resets the whole tree, and which half of a partition carries them.
 Formats are not values, so they are not in it.
 
-A `DeviceSnapshot` is a Device plus its values by path and its format changes by
+A `DeviceSnapshot` is a Device plus its values by path and its formats by
 `(owner path, child path)`, so one file is one Device state. The `retrieve_snapshot` plan
 splits the stored layout into those before building it, so core knows nothing of the file
 format and a bad format string raises when retrieved. Construction resolves
 the paths against the Device, so a stale path raises one `NameError` before anything is
-written. `settings` and `readable_formats` return new, typed copies, so neither is a live
+written. `settings` and `formats` return new, typed copies, so neither is a live
 view and neither can be given paths relative to the wrong root. There is no combined apply
 plan: callers use `apply_settings` and `apply_readable_formats`, where `None` formats leave
 them alone. `store_settings` and `retrieve_settings` are deprecated in favour of the

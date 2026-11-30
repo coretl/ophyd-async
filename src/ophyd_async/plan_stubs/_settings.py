@@ -15,6 +15,7 @@ from ophyd_async.core import (
     ReadableFormats,
     Settings,
     SettingsProvider,
+    SignalR,
     SignalRW,
     StandardReadable,
     StandardReadableFormat,
@@ -27,17 +28,13 @@ from ophyd_async.core import (
 from ._utils import T
 from ._wait_for_awaitable import wait_for_awaitable
 
-#: The reserved key under which readable formats are stored. It cannot collide
-#: with a dotted attribute path.
-_READABLE_FORMATS_KEY = "<READABLE_FORMATS>"
+#: The version of the snapshot layout written by `store_snapshot`. A snapshot
+#: with no version is an older file of signal values only.
+_SNAPSHOT_VERSION = 1
 
 #: Separates the path of the owning `StandardReadable` from the path of the
 #: child in a stored readable format key.
 _OWNER_SEPARATOR = ":"
-
-
-def _is_section(key: str) -> bool:
-    return key.startswith("<") and key.endswith(">")
 
 
 def _format_key(owner_path: str, child_path: str) -> str:
@@ -49,34 +46,30 @@ def _parse_format_key(key: str) -> tuple[str, str]:
     return owner_path, child_path
 
 
-def _stored_readable_formats(device: Device) -> dict[str, str | None] | None:
-    """Describe how the readable formats in a Device tree differ from construction.
+def _stored_formats(device: Device) -> dict[str, str]:
+    """The readable formats of every `StandardReadable` in a Device tree.
 
-    `None` if there is no `StandardReadable` in the tree. A change to a child that
-    is not within its owner is warned about and skipped.
+    A child that is not within its owner is warned about and skipped.
     """
     paths: dict[Device, str] = {device: ""}
     paths.update({dev: path for path, dev in walk_devices(device).items()})
     readables = [dev for dev in paths if isinstance(dev, StandardReadable)]
-    stored: dict[str, str | None] | None = None
-    if readables:
-        stored = {}
-        for owner in readables:
-            child_paths = {child: path for path, child in walk_devices(owner).items()}
-            for child, format in owner.get_readable_format_changes():
-                child_path = child_paths.get(child)
-                if child_path is None:
-                    # Not below its owner, so it has no stable path to store it
-                    # against. See https://github.com/bluesky/ophyd-async/issues/1402
-                    warnings.warn(
-                        f"{owner.name or owner}: {child.name or child} is not within "
-                        f"{owner.name or owner}, so the change to its readable "
-                        "format will not be stored",
-                        stacklevel=2,
-                    )
-                else:
-                    key = _format_key(paths[owner], child_path)
-                    stored[key] = None if format is None else format.value
+    stored: dict[str, str] = {}
+    for owner in readables:
+        child_paths = {child: path for path, child in walk_devices(owner).items()}
+        for child, format in owner.get_readable_formats():
+            child_path = child_paths.get(child)
+            if child_path is None:
+                # Not below its owner, so it has no stable path to store it
+                # against. See https://github.com/bluesky/ophyd-async/issues/1402
+                warnings.warn(
+                    f"{owner.name or owner}: {child.name or child} is not within "
+                    f"{owner.name or owner}, so its readable format will not be "
+                    "stored",
+                    stacklevel=2,
+                )
+            else:
+                stored[_format_key(paths[owner], child_path)] = format.value
     return stored
 
 
@@ -111,10 +104,11 @@ def get_current_settings(
 def store_snapshot(
     provider: SettingsProvider, name: str, device: Device, only_config: bool = False
 ) -> MsgGenerator[None]:
-    """Walk a Device for SignalRWs and store their values and readable formats.
+    """Store the values of a Device's SignalRWs and its readable formats.
 
-    If the tree contains a `StandardReadable`, its readable format changes since
-    construction go under `<READABLE_FORMATS>`, even if there are none.
+    The stored data has a `version`, the signal values by path under `settings`,
+    and the format of every child registered with each `StandardReadable` in the
+    tree under `formats`, keyed by `owner:child` path.
 
     :param provider: The provider to store the snapshot with.
     :param name: The name to store the snapshot under.
@@ -127,10 +121,12 @@ def store_snapshot(
         signals = yield from wait_for_awaitable(walk_config_signals(device))
     else:
         signals = walk_rw_signals(device)
-    data: dict[str, Any] = yield from _get_values_of_signals(signals)
-    formats = _stored_readable_formats(device)
-    if formats is not None:
-        data[_READABLE_FORMATS_KEY] = formats
+    values = yield from _get_values_of_signals(signals)
+    data = {
+        "version": _SNAPSHOT_VERSION,
+        "settings": values,
+        "formats": _stored_formats(device),
+    }
     yield from wait_for_awaitable(provider.store(name, data))
 
 
@@ -140,25 +136,30 @@ def retrieve_snapshot(
 ) -> MsgGenerator[DeviceSnapshot]:
     """Retrieve the named snapshot from a provider, bound to a Device.
 
+    A snapshot with no `version`, stored before readable formats were, is read as
+    signal values only, and its `formats` are `None`.
+
     :param provider: The provider to retrieve the snapshot from.
     :param name: The name of the snapshot to retrieve.
     :param device: The Device the snapshot is for.
-    :raises ValueError: If a stored readable format is not a `StandardReadableFormat`.
+    :raises ValueError:
+        If the snapshot has an unknown version, or a stored readable format is not
+        a `StandardReadableFormat`.
     :raises NameError: If a stored path does not name anything in the Device.
     """
     data = yield from wait_for_awaitable(provider.retrieve(name))
-    values = {k: v for k, v in data.items() if not _is_section(k)}
-    formats = None
-    if _READABLE_FORMATS_KEY in data:
-        # A hand written "<READABLE_FORMATS>:" is null, which still means reset
-        stored = data[_READABLE_FORMATS_KEY] or {}
-        # A null means "stop this child contributing", so is not coerced
-        formats = {
-            _parse_format_key(key): None
-            if value is None
-            else StandardReadableFormat(value)
-            for key, value in stored.items()
-        }
+    match data.get("version"):
+        case None:
+            values = data
+            formats = None
+        case 1:
+            values = data["settings"]
+            formats = {
+                _parse_format_key(key): StandardReadableFormat(value)
+                for key, value in data["formats"].items()
+            }
+        case version:
+            raise ValueError(f"Snapshot {name!r} has unknown version {version!r}")
     return DeviceSnapshot(device, values, formats)
 
 
@@ -166,22 +167,41 @@ def retrieve_snapshot(
 def apply_readable_formats(
     device: Device, formats: ReadableFormats | None
 ) -> MsgGenerator[None]:
-    """Reset the readable formats in a Device tree, then apply the given changes.
+    """Give every `StandardReadable` in a Device tree exactly the given formats.
 
-    Every `StandardReadable` in the tree is first put back to what it registered
-    during construction, so an empty `formats` restores the class defaults.
+    A child that is already registered keeps its position in `hints`. A
+    `StandardReadable` in the tree that is not in `formats` is left with no
+    registered children.
 
-    :param device: The root of the tree to reset.
+    :param device: The root of the tree.
     :param formats:
-        The changes to apply, as `{StandardReadable: {child: format}}`. `None`
-        leaves the formats alone.
+        The formats as `{StandardReadable: {child: format}}`, such as
+        [](#DeviceSnapshot.formats). `None` leaves the formats alone.
+    :raises TypeError:
+        If a signal format is given for a child that is not a `SignalR`. Every
+        such child is listed, and no format is changed.
     """
     if formats is not None:
-        for dev in (device, *walk_devices(device).values()):
-            if isinstance(dev, StandardReadable):
-                dev.reset_readable_formats()
-        for owner, changes in formats.items():
-            for child, format in changes.items():
+        not_signals = [
+            child.name or repr(child)
+            for owner_formats in formats.values()
+            for child, format in owner_formats.items()
+            if format is not StandardReadableFormat.CHILD
+            and not isinstance(child, SignalR)
+        ]
+        if not_signals:
+            raise TypeError(f"Signal formats given for non-SignalR {not_signals}")
+        readables = [
+            dev
+            for dev in (device, *walk_devices(device).values())
+            if isinstance(dev, StandardReadable)
+        ]
+        for owner in readables:
+            owner_formats = formats.get(owner, {})
+            for child, _ in owner.get_readable_formats():
+                if child not in owner_formats:
+                    owner.set_readable_format(child, None)
+            for child, format in owner_formats.items():
                 owner.set_readable_format(child, format)
     yield from bps.null()
 
@@ -214,7 +234,8 @@ def retrieve_settings(
     """Retrieve named Settings for a Device from a provider.
 
     Deprecated: use `(yield from retrieve_snapshot(...)).settings`
-    ([](#retrieve_snapshot)). Sections such as `<READABLE_FORMATS>` are skipped.
+    ([](#retrieve_snapshot)). Reads a snapshot of either layout, and ignores its
+    readable formats.
 
     :param provider: The provider to retrieve the settings from.
     :param name: The name of the settings to retrieve.

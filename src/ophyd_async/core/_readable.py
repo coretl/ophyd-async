@@ -427,26 +427,6 @@ class StandardReadable(
         # Iterate over a copy, as the dict would raise if changed while iterating
         return iter(list(self._readables.values()))
 
-    def get_readable_format_changes(
-        self,
-    ) -> Iterator[tuple[Device, StandardReadableFormat | None]]:
-        """Yield the formats that differ from those declared at construction.
-
-        A child registered at construction but since dropped has a format of `None`.
-        It is safe to call [](#StandardReadable.set_readable_format) while iterating.
-        """
-        changes: list[tuple[Device, StandardReadableFormat | None]] = [
-            (child, entry[1])
-            for child, entry in self._readables.items()
-            if self._default_readables.get(child) != entry
-        ]
-        changes.extend(
-            (child, None)
-            for child in self._default_readables
-            if child not in self._readables
-        )
-        return iter(changes)
-
     # Back compat - delete before 1.0
     def add_readables(
         self,
@@ -480,7 +460,6 @@ def _readables_below(device: Device) -> Iterator[StandardReadable]:
             yield from _readables_below(child)
 
 
-#: The changes to the readable formats of a Device tree since construction:
-#: `{StandardReadable: {child Device: format}}`, where a format of `None` means
-#: "stop this child contributing".
-ReadableFormats = dict[StandardReadable, dict[Device, StandardReadableFormat | None]]
+#: The readable formats of the `StandardReadable`s in a Device tree:
+#: `{StandardReadable: {child Device: format}}`.
+ReadableFormats = dict[StandardReadable, dict[Device, StandardReadableFormat]]

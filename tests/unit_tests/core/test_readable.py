@@ -457,8 +457,6 @@ async def test_set_readable_format_while_iterating_get_readable_formats():
     sr.set_readable_format(sr.other, Format.CONFIG_SIGNAL)
 
     for signal, _format in sr.get_readable_formats():
-        sr.set_readable_format(signal, Format.HINTED_SIGNAL)
-    for signal, _format in sr.get_readable_format_changes():
         sr.set_readable_format(signal, None)
 
     assert list(sr.get_readable_formats()) == []
@@ -485,15 +483,9 @@ async def test_reset_readable_formats_undoes_runtime_changes():
         (dev.energy, Format.HINTED_SIGNAL),
         (dev.extra, Format.HINTED_SIGNAL),
     ]
-    assert list(dev.get_readable_format_changes()) == [
-        (dev.energy, Format.HINTED_SIGNAL),
-        (dev.extra, Format.HINTED_SIGNAL),
-        (dev.temp, None),
-    ]
 
     dev.reset_readable_formats()
     assert list(dev.get_readable_formats()) == declared
-    assert list(dev.get_readable_format_changes()) == []
     # Repeatable, and the baseline is not consumed
     dev.set_readable_format(dev.energy, None)
     dev.reset_readable_formats()
