@@ -17,7 +17,7 @@ from event_model import DataKey
 
 from ._device import Device, DeviceMap, DeviceVector
 from ._protocol import AsyncConfigurable, AsyncReadable, AsyncStageable
-from ._signal import SignalR, walk_devices
+from ._signal import SignalR
 from ._standard_base import _StandardBase
 from ._utils import _gather_or_cancel_all, merge_gathered_dicts
 
@@ -411,12 +411,12 @@ class StandardReadable(
         `StandardReadable` below it, including those inside a `DeviceVector`,
         `DeviceMap` or other `Device`.
         """
-        for device in (self, *walk_devices(self).values()):
-            if isinstance(device, StandardReadable):
-                # Mutated rather than replaced, so the cached_property stays the
-                # same object and nothing holding a reference sees a stale registry
-                device._readables.clear()
-                device._readables.update(device._default_readables)
+        # Mutated rather than replaced, so the cached_property stays the same
+        # object and nothing holding a reference sees a stale registry
+        self._readables.clear()
+        self._readables.update(self._default_readables)
+        for readable in _readables_below(self):
+            readable.reset_readable_formats()
 
     def get_readable_formats(self) -> Iterator[ReadableEntry]:
         """Yield each registered child and its format, in registration order.
@@ -469,6 +469,15 @@ class StandardReadable(
         )
         for device in devices:
             self.set_readable_format(device, format)
+
+
+def _readables_below(device: Device) -> Iterator[StandardReadable]:
+    """Yield the nearest `StandardReadable`s below a Device, looking through others."""
+    for _, child in device.children():
+        if isinstance(child, StandardReadable):
+            yield child
+        else:
+            yield from _readables_below(child)
 
 
 #: The changes to the readable formats of a Device tree since construction:
