@@ -17,7 +17,7 @@ from event_model import DataKey
 
 from ._device import Device, DeviceMap, DeviceVector
 from ._protocol import AsyncConfigurable, AsyncReadable, AsyncStageable
-from ._signal import SignalR
+from ._signal import SignalR, walk_devices
 from ._standard_base import _StandardBase
 from ._utils import _gather_or_cancel_all, merge_gathered_dicts
 
@@ -407,13 +407,16 @@ class StandardReadable(
         """Put the formats back to those registered by the end of construction.
 
         Undoes every later [](#StandardReadable.set_readable_format), including
-        formats loaded by [](#apply_readable_formats). Resets this Device only; use
-        [](#apply_readable_formats) with `{}` for a whole tree.
+        formats loaded by [](#apply_readable_formats), on this Device and on every
+        `StandardReadable` below it, including those inside a `DeviceVector`,
+        `DeviceMap` or other `Device`.
         """
-        # Mutated rather than replaced, so the cached_property stays the same
-        # object and nothing holding a reference sees a stale registry
-        self._readables.clear()
-        self._readables.update(self._default_readables)
+        for device in (self, *walk_devices(self).values()):
+            if isinstance(device, StandardReadable):
+                # Mutated rather than replaced, so the cached_property stays the
+                # same object and nothing holding a reference sees a stale registry
+                device._readables.clear()
+                device._readables.update(device._default_readables)
 
     def get_readable_formats(self) -> Iterator[ReadableEntry]:
         """Yield each registered child and its format, in registration order.
