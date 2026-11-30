@@ -173,6 +173,20 @@ class StandardReadable(
                     pass
 
     async def __on_stage(self) -> None:
+        # Checked here, not when registered, as a DeviceFiller applies formats
+        # before it parents the child
+        for device, _ in self._readables.values():
+            if not _is_below(device, self):
+                warnings.warn(
+                    DeprecationWarning(
+                        f"{device.name or device} is registered as a readable of "
+                        f"{self.name or self} but is not within it, so settings "
+                        "stored from it will not include its value. Registering a "
+                        "Device that is not a descendant will raise in a future "
+                        "release"
+                    ),
+                    stacklevel=2,
+                )
         await _gather_or_cancel_all([dev.stage().task for dev in self._stageables()])
 
     async def __on_unstage(self) -> None:
@@ -449,6 +463,14 @@ class StandardReadable(
         )
         for device in devices:
             self.set_readable_format(device, format)
+
+
+def _is_below(device: Device, ancestor: Device) -> bool:
+    """Whether `ancestor` is somewhere up the parent chain of a Device."""
+    parent = device.parent
+    while parent is not None and parent is not ancestor:
+        parent = parent.parent
+    return parent is ancestor
 
 
 def _readables_below(device: Device) -> Iterator[StandardReadable]:

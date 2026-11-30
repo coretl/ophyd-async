@@ -611,3 +611,21 @@ def test_set_readable_format_rejects_non_signal_for_signal_format():
     sr.child = child = Device(name="child")
     with pytest.raises(TypeError, match="is not a SignalR"):
         sr.set_readable_format(child, Format.CONFIG_SIGNAL)
+
+
+@pytest.mark.parametrize("owned", [True, False])
+@pytest.mark.parametrize("format", [Format.CHILD, Format.HINTED_SIGNAL])
+async def test_stage_warns_for_readable_outside_the_device_tree(owned, format):
+    sr = StandardReadable(name="sr")
+    vector = DeviceVector({1: soft_signal_rw(float, 1.0, name="sig")})
+    sr.vector = vector
+    sig = vector[1] if owned else soft_signal_rw(float, 1.0, name="outsider")
+    sr.set_readable_format(sig, format)
+    if owned:
+        await sr.stage()
+    else:
+        with pytest.warns(
+            DeprecationWarning, match="outsider is registered as a readable of sr"
+        ):
+            await sr.stage()
+    await sr.unstage()
