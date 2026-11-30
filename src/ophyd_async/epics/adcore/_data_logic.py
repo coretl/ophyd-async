@@ -23,6 +23,7 @@ from ophyd_async.core import (
     StreamResourceDataProvider,
     StreamResourceInfo,
     UnboundedDataLogic,
+    merge_gathered_dicts,
     set_and_wait_for_value,
     wait_for_value,
 )
@@ -103,19 +104,30 @@ async def get_ndarray_resource_info(
 
 
 async def get_ndattribute_dtype_source(
+    datakey_name: str,
     elements: Sequence[NDArrayBaseIO],
     sources: Sequence[NDPluginBaseIO] = (),
-) -> dict[str, tuple[str, str]]:
-    """The dtype and source of each NDAttribute stamped on a frame.
+) -> dict[str, tuple[str, str, str]]:
+    """The datakey, dtype and source of each NDAttribute stamped on a frame, by name.
 
+    :param datakey_name: the datakey of the frame, which prefixes the datakey of
+        each NDAttribute parsed from `elements`
     :param elements: parse the NDAttributes in the `nd_attributes_file` of each
-    :param sources: write the NDAttributes of each to its `nd_attributes_file`
+    :param sources: write the NDAttributes of each to its `nd_attributes_file`,
+        named after the signal each publishes, which is also its datakey
     """
-    per_element = await asyncio.gather(
-        *(_parse_ndattribute_dtype_source(element) for element in elements),
-        *(_write_ndattribute_dtype_source(source) for source in sources),
+    parsed, written = await asyncio.gather(
+        merge_gathered_dicts(
+            _parse_ndattribute_dtype_source(element) for element in elements
+        ),
+        merge_gathered_dicts(
+            _write_ndattribute_dtype_source(source) for source in sources
+        ),
     )
-    return {name: value for found in per_element for name, value in found.items()}
+    return {
+        **{name: (f"{datakey_name}-{name}", *found) for name, found in parsed.items()},
+        **{name: (name, *found) for name, found in written.items()},
+    }
 
 
 def _check_in_plugins(
@@ -348,13 +360,15 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             for element in elements
             if not any(element is source for source in self.ndattribute_sources)
         ]
-        main_dataset, ndattribute_dtype_sources = await asyncio.gather(
+        main_dataset, ndattributes = await asyncio.gather(
             get_ndarray_resource_info(
                 array_description=self.array_description,
                 data_key=datakey_name,
                 parameters={"dataset": "/entry/data/data"},
             ),
-            get_ndattribute_dtype_source(parsed, self.ndattribute_sources),
+            get_ndattribute_dtype_source(
+                datakey_name, parsed, self.ndattribute_sources
+            ),
         )
         # Size the HDF chunk to hold a flush period of collections, e.g. 400 Hz
         # (2.5 ms) with a 0.5 s flush period gives 200 frames per chunk (#1309).
@@ -369,7 +383,7 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
         main_dataset.chunk_shape = (frames_per_chunk, *main_dataset.chunk_shape[1:])
         ndattribute_datasets = [
             StreamResourceInfo(
-                data_key=attr_name,
+                data_key=data_key,
                 shape=(),
                 # NDAttributes appear to always be configured with
                 # this chunk size
@@ -378,7 +392,7 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
                 source=source,
                 parameters={"dataset": f"/entry/instrument/NDAttributes/{attr_name}"},
             )
-            for attr_name, (dtype_numpy, source) in ndattribute_dtype_sources.items()
+            for attr_name, (data_key, dtype_numpy, source) in ndattributes.items()
         ]
         # Write back the chunk size the main dataset is described with, so the
         # file matches the chunk_shape in its stream resource either way
