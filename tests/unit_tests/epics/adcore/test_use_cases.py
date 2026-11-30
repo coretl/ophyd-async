@@ -117,7 +117,7 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
             "shape": [1],
             "source": uri,
         },
-        "sample-temp": {
+        "det-sample-temp": {
             "dtype": "number",
             "dtype_numpy": "<f8",
             "external": "STREAM:",
@@ -137,17 +137,24 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
     # The stats scalars are in the file instead of the reading
     reading = await det.read()
     assert not [key for key in reading if key.startswith("det-stats-")]
-    ndattribute_keys = [
-        "sample-temp",
-        "det-stats-min_value",
-        "det-stats-min_x",
-        "det-stats-min_y",
-        "det-stats-max_value",
-        "det-stats-max_x",
-        "det-stats-max_y",
-        "det-stats-mean_value",
-        "det-stats-total",
-    ]
+    # The driver's NDAttribute is named in the file, and prefixed by the image's
+    # datakey; the stats plugin's are named after its signals
+    ndattribute_keys = {
+        "det-sample-temp": "sample-temp",
+        **{
+            f"det-stats-{stat}": f"det-stats-{stat}"
+            for stat in (
+                "min_value",
+                "min_x",
+                "min_y",
+                "max_value",
+                "max_x",
+                "max_y",
+                "mean_value",
+                "total",
+            )
+        },
+    }
     num_resources = 1 + len(ndattribute_keys)
     docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     sr = docs[:num_resources]
@@ -174,13 +181,13 @@ async def test_step_scan_hdf_detector_with_stats_and_temp(
                     "mimetype": "application/x-hdf5",
                     "parameters": {
                         "chunk_shape": (16384,),
-                        "dataset": f"/entry/instrument/NDAttributes/{key}",
+                        "dataset": f"/entry/instrument/NDAttributes/{attribute}",
                     },
                     "uid": ANY,
                     "uri": uri,
                 },
             )
-            for key in ndattribute_keys
+            for key, attribute in ndattribute_keys.items()
         ),
     ]
     assert sd == [

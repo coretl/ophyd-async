@@ -95,8 +95,10 @@ publish.
   `ADDataFactory.time_series` raise `ValueError` when the detector is made.
 
 The HDF writer stays free of stats knowledge: `ADDataFactory.hdf(ndattribute_sources=)`
-lists the plugins it stamps, so two writers stamp only their own ROIs. NDAttributes from the
-user's XML keep their names, as they may be about something outside the detector.
+lists the plugins it stamps, so two writers stamp only their own ROIs. An NDAttribute from
+the user's XML is named in the file only, so its datakey is that name prefixed by the image's
+datakey (`det-sample-temp`): only the data logic knows the image's full datakey, and the
+prefix keeps the same attribute stamped by two detectors or writers apart.
 
 An ROI stat plugin is a source and a readable whose used channels are its children. Each
 channel is named at `stage()` as `<plugin name>-<Name PV>`, sanitised, or by number if

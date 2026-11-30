@@ -543,8 +543,9 @@ async def test_multipart_start_waits_for_num_captured_to_read_zero(
     await _start_waits_for_a_zero_counter(logic, writer.num_captured)
 
 
+@pytest.mark.parametrize("datakey_suffix", ["", "-suffix"])
 async def test_hdf_writes_the_ndattributes_of_its_sources_and_parses_the_others(
-    static_path_provider: StaticPathProvider,
+    static_path_provider: StaticPathProvider, datakey_suffix: str
 ):
     listed = adcore.NDStatsIO("PREFIX:LISTED:")
     unlisted = adcore.NDStatsIO("PREFIX:UNLISTED:")
@@ -552,7 +553,9 @@ async def test_hdf_writes_the_ndattributes_of_its_sources_and_parses_the_others(
         det = adsimdetector.SimDetector(
             "PREFIX:",
             adcore.ADDataFactory.hdf(
-                static_path_provider, ndattribute_sources=[listed]
+                static_path_provider,
+                ndattribute_sources=[listed],
+                datakey_suffix=datakey_suffix,
             ),
             plugins={"listed": listed, "unlisted": unlisted},
             name="det",
@@ -566,7 +569,8 @@ async def test_hdf_writes_the_ndattributes_of_its_sources_and_parses_the_others(
         set_mock_value(stats.enable_callbacks, EnableDisable.ENABLE)
         set_mock_value(stats.compute_statistics, True)
     set_mock_value(listed.nd_attributes_file_nelm, 2048)
-    # Names that the unlisted plugin was told to stamp are kept as they are
+    # Names that the unlisted plugin was told to stamp are prefixed by the image's
+    # datakey to make their datakeys
     unlisted_attributes = [
         adcore.NDAttributeParam(
             name="free-form", param="TOTAL", datatype=adcore.NDAttributeDataType.DOUBLE
@@ -581,7 +585,7 @@ async def test_hdf_writes_the_ndattributes_of_its_sources_and_parses_the_others(
     datakeys = set(await det.describe())
 
     assert "det-listed-total" in datakeys
-    assert "free-form" in datakeys
+    assert f"det{datakey_suffix}-free-form" in datakeys
     assert not [key for key in datakeys if key.startswith("det-unlisted")]
     # The listed plugin's file was written, the unlisted plugin's left as set
     assert "det-listed-total" in await listed.nd_attributes_file.get_value()

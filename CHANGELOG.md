@@ -22,6 +22,7 @@
 - `TriggerInfo.number_of_events` must be positive.
 - `adcore.ADWriterFactory` is renamed `ADDataFactory`, and the old name is deprecated. It is built with keywords only, `build` replacing `writer_cls`, `writer_suffix` and `writer_name`. Its factories take `always_enable`, default `False`: a plugin whose `EnableCallbacks` is off at the first `prepare()` sits out until the next `stage()`. Pass `always_enable=True` to keep the HDF writer always on.
 - `setup_ndstats_sum` is removed: list the stats plugin in `ADDataFactory.hdf(ndattribute_sources=)` instead. Each `NDStatsIO` statistic is named after its scalar signal wherever it appears, so `det-sum` is now `det-stats-total`.
+- The datakey of an NDAttribute from the user's XML is its name prefixed by the image's datakey, so `sample-temp` stamped with the `det` image is now `det-sample-temp`. The HDF dataset keeps the attribute's name.
 - `AreaDetector` registers every plugin as a `CHILD` readable, so their read, configuration and hinted signals appear in the detector's `read()`, `read_configuration()` and `hints`. Opt a plugin out with `set_readable_format(plugin, None)`.
 - `AreaDetector` leaves out of `read()`, `describe()` and `hints` the signals of a plugin or statistic switched off at the first `prepare()` after `stage()`, and a later `prepare()` raises if those switches have changed.
 - `NDROIStatIO.stage()` names each channel `<plugin name>-<Name PV>`, which changes the datakey of every ROI stat signal. Unused channels are left out of `read()`, `describe()` and `hints`.
