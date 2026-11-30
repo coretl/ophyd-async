@@ -417,11 +417,11 @@ def test_snapshot_views_are_copies(beamline: _Beamline):
 async def test_store_snapshot_only_config_still_stores_formats(RE, tmp_path):
     provider = YamlSettingsProvider(tmp_path)
     device = StandardReadable(name="dev")
-    device.config = soft_signal_rw(float, 1.0)
-    device.other = soft_signal_rw(float, 2.0)
+    device.config = config = soft_signal_rw(float, 1.0)
+    device.other = other = soft_signal_rw(float, 2.0)
     device.set_name("dev")
-    device.set_readable_format(device.config, Format.CONFIG_SIGNAL)
-    device.set_readable_format(device.other, Format.HINTED_SIGNAL)
+    device.set_readable_format(config, Format.CONFIG_SIGNAL)
+    device.set_readable_format(other, Format.HINTED_SIGNAL)
 
     def my_plan():
         yield from store_snapshot(provider, "config", device, only_config=True)
@@ -442,10 +442,10 @@ async def test_store_snapshot_warns_and_skips_a_readable_outside_the_tree(RE, tm
     """
     provider = YamlSettingsProvider(tmp_path)
     device = StandardReadable(name="dev")
-    device.sig = soft_signal_rw(float, 1.0)
+    device.sig = sig = soft_signal_rw(float, 1.0)
     device.set_name("dev")
     outsider = soft_signal_rw(float, 2.0, name="outsider")
-    device.set_readable_format(device.sig, Format.CONFIG_SIGNAL)
+    device.set_readable_format(sig, Format.CONFIG_SIGNAL)
     device.set_readable_format(outsider, Format.CONFIG_SIGNAL)
 
     def my_plan():

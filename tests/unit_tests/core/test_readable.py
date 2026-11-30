@@ -133,14 +133,14 @@ def test_standard_readable_hints_raises_when_overriding_sequence():
 def test_standard_readable_add_children_context_manager():
     sr = StandardReadable()
     with sr.add_children_as_readables():
-        sr.a = MagicMock(spec=SignalR)
-        sr.b = MagicMock(spec=SignalR)
-        sr.c = MagicMock(spec=SignalR)
+        sr.a = a = MagicMock(spec=SignalR)
+        sr.b = b = MagicMock(spec=SignalR)
+        sr.c = c = MagicMock(spec=SignalR)
 
     assert list(sr.get_readable_formats()) == [
-        (sr.a, Format.CHILD),
-        (sr.b, Format.CHILD),
-        (sr.c, Format.CHILD),
+        (a, Format.CHILD),
+        (b, Format.CHILD),
+        (c, Format.CHILD),
     ]
 
 
@@ -178,16 +178,16 @@ def test_standard_readable_add_children_cm_filters_non_devices():
     sr = StandardReadable()
 
     with sr.add_children_as_readables():
-        sr.a = MagicMock(spec=SignalR)
-        sr.b = MagicMock(spec=Device)
+        sr.a = a = MagicMock(spec=SignalR)
+        sr.b = b = MagicMock(spec=Device)
         sr.c = 1.0
         sr.d = "abc"
         sr.e = MagicMock(spec=MockSignalBackend)
 
     # Only the Devices are registered
     assert list(sr.get_readable_formats()) == [
-        (sr.a, Format.CHILD),
-        (sr.b, Format.CHILD),
+        (a, Format.CHILD),
+        (b, Format.CHILD),
     ]
 
 
@@ -219,9 +219,10 @@ async def test_standard_readable_signal_formats_route_to_expected_verbs(
     format, in_read, in_config, in_hints
 ):
     sr = StandardReadable(name="sr")
-    sr.sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
-    sr.set_readable_format(sr.sig, format)
-    name = [sr.sig.name]
+    sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
+    sr.sig = sig
+    sr.set_readable_format(sig, format)
+    name = [sig.name]
     await assert_contributes(
         sr,
         read=name if in_read else [],
@@ -232,10 +233,12 @@ async def test_standard_readable_signal_formats_route_to_expected_verbs(
 
 async def test_standard_readable_child_format_uses_child_verbs():
     inner = StandardReadable(name="inner")
-    inner.conf, _ = soft_signal_r_and_setter(int, 0, name="conf")
-    inner.val, _ = soft_signal_r_and_setter(int, 0, name="val")
-    inner.set_readable_format(inner.conf, Format.CONFIG_SIGNAL)
-    inner.set_readable_format(inner.val, Format.HINTED_SIGNAL)
+    conf, _ = soft_signal_r_and_setter(int, 0, name="conf")
+    inner.conf = conf
+    val, _ = soft_signal_r_and_setter(int, 0, name="val")
+    inner.val = val
+    inner.set_readable_format(conf, Format.CONFIG_SIGNAL)
+    inner.set_readable_format(val, Format.HINTED_SIGNAL)
 
     outer = StandardReadable(name="outer")
     outer.inner = inner
@@ -243,16 +246,16 @@ async def test_standard_readable_child_format_uses_child_verbs():
 
     await assert_contributes(
         outer,
-        read=[inner.val.name],
-        config=[inner.conf.name],
-        hints=[inner.val.name],
+        read=[val.name],
+        config=[conf.name],
+        hints=[val.name],
     )
 
 
 async def test_standard_readable_child_format_ignores_plain_device():
     sr = StandardReadable(name="sr")
-    sr.child = Device(name="child")
-    sr.set_readable_format(sr.child, Format.CHILD)
+    sr.child = child = Device(name="child")
+    sr.set_readable_format(child, Format.CHILD)
     await assert_contributes(sr)
 
 
@@ -299,20 +302,21 @@ async def test_standard_readable_stage_starts_caching_only_for_cached_formats(
 ):
     # stage() exists to start monitoring, and reading cached raises if it isn't
     sr = StandardReadable(name="sr")
-    sr.sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
-    sr.set_readable_format(sr.sig, format)
+    sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
+    sr.sig = sig
+    sr.set_readable_format(sig, format)
 
     await sr.stage()
     if staged:
-        assert await sr.sig.read(cached=True)
+        assert await sig.read(cached=True)
     else:
         with pytest.raises(RuntimeError, match="not being monitored"):
-            await sr.sig.read(cached=True)
+            await sig.read(cached=True)
 
     # unstage tears the monitor back down
     await sr.unstage()
     with pytest.raises(RuntimeError, match="not being monitored"):
-        await sr.sig.read(cached=True)
+        await sig.read(cached=True)
 
 
 def test_standard_readable_add_children_multi_nested():
@@ -392,16 +396,16 @@ class FailsToStage(StandardReadable):
 
 async def test_a_child_failing_to_stage_cancels_the_other_children():
     parent = StandardReadable(name="parent")
-    parent.slow = SlowToStage()
-    parent.fails = FailsToStage(ready=parent.slow.staging)
-    parent.set_readable_format(parent.slow, Format.CHILD)
-    parent.set_readable_format(parent.fails, Format.CHILD)
+    parent.slow = slow = SlowToStage()
+    parent.fails = fails = FailsToStage(ready=slow.staging)
+    parent.set_readable_format(slow, Format.CHILD)
+    parent.set_readable_format(fails, Format.CHILD)
 
     with pytest.raises(RuntimeError, match="stage failed"):
         await parent.stage()
 
     # The slow child does not outlive the failed stage
-    assert parent.slow.calls == ["stage", "stage cancelled"]
+    assert slow.calls == ["stage", "stage cancelled"]
 
 
 async def test_unstage_cancels_a_stage_still_running():
@@ -421,40 +425,45 @@ async def test_set_readable_format_changes_verb_at_runtime():
     # The ophyd v1 `kind` use case from #1394: a signal that is config for one
     # technique and hinted for another, without redefining the Device.
     sr = StandardReadable(name="sr")
-    sr.energy, _ = soft_signal_r_and_setter(float, 0.0, name="energy")
+    energy, _ = soft_signal_r_and_setter(float, 0.0, name="energy")
+    sr.energy = energy
 
-    sr.set_readable_format(sr.energy, Format.CONFIG_SIGNAL)
-    await assert_contributes(sr, config=[sr.energy.name])
+    sr.set_readable_format(energy, Format.CONFIG_SIGNAL)
+    await assert_contributes(sr, config=[energy.name])
 
-    sr.set_readable_format(sr.energy, Format.HINTED_SIGNAL)
-    await assert_contributes(sr, read=[sr.energy.name], hints=[sr.energy.name])
+    sr.set_readable_format(energy, Format.HINTED_SIGNAL)
+    await assert_contributes(sr, read=[energy.name], hints=[energy.name])
 
-    sr.set_readable_format(sr.energy, None)
+    sr.set_readable_format(energy, None)
     await assert_contributes(sr)
 
 
 async def test_get_readable_formats_omits_unregistered_children():
     sr = StandardReadable(name="sr")
-    sr.other, _ = soft_signal_r_and_setter(int, 0, name="other")
-    sr.sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
+    other, _ = soft_signal_r_and_setter(int, 0, name="other")
+    sr.other = other
+    sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
+    sr.sig = sig
     assert list(sr.get_readable_formats()) == []
-    sr.set_readable_format(sr.sig, Format.CONFIG_SIGNAL)
-    sr.set_readable_format(sr.other, Format.HINTED_SIGNAL)
+    sr.set_readable_format(sig, Format.CONFIG_SIGNAL)
+    sr.set_readable_format(other, Format.HINTED_SIGNAL)
     # Registration order is preserved, and an unregistered child is absent
     assert list(sr.get_readable_formats()) == [
-        (sr.sig, Format.CONFIG_SIGNAL),
-        (sr.other, Format.HINTED_SIGNAL),
+        (sig, Format.CONFIG_SIGNAL),
+        (other, Format.HINTED_SIGNAL),
     ]
-    sr.set_readable_format(sr.sig, None)
-    assert list(sr.get_readable_formats()) == [(sr.other, Format.HINTED_SIGNAL)]
+    sr.set_readable_format(sig, None)
+    assert list(sr.get_readable_formats()) == [(other, Format.HINTED_SIGNAL)]
 
 
 async def test_set_readable_format_while_iterating_get_readable_formats():
     sr = StandardReadable(name="sr")
-    sr.sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
-    sr.other, _ = soft_signal_r_and_setter(int, 0, name="other")
-    sr.set_readable_format(sr.sig, Format.CONFIG_SIGNAL)
-    sr.set_readable_format(sr.other, Format.CONFIG_SIGNAL)
+    sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
+    sr.sig = sig
+    other, _ = soft_signal_r_and_setter(int, 0, name="other")
+    sr.other = other
+    sr.set_readable_format(sig, Format.CONFIG_SIGNAL)
+    sr.set_readable_format(other, Format.CONFIG_SIGNAL)
 
     for signal, _format in sr.get_readable_formats():
         sr.set_readable_format(signal, None)
@@ -472,16 +481,17 @@ async def test_reset_readable_formats_undoes_runtime_changes():
             super().__init__(name=name)
 
     dev = Dev(name="dev")
-    dev.extra, _ = soft_signal_r_and_setter(float, 0.0, name="extra")
+    extra, _ = soft_signal_r_and_setter(float, 0.0, name="extra")
+    dev.extra = extra
     declared = list(dev.get_readable_formats())
 
     # Change one, drop one, add one that was never declared
     dev.set_readable_format(dev.energy, Format.HINTED_SIGNAL)
     dev.set_readable_format(dev.temp, None)
-    dev.set_readable_format(dev.extra, Format.HINTED_SIGNAL)
+    dev.set_readable_format(extra, Format.HINTED_SIGNAL)
     assert list(dev.get_readable_formats()) == [
         (dev.energy, Format.HINTED_SIGNAL),
-        (dev.extra, Format.HINTED_SIGNAL),
+        (extra, Format.HINTED_SIGNAL),
     ]
 
     dev.reset_readable_formats()
@@ -500,9 +510,9 @@ async def test_reset_readable_formats_resets_every_readable_below():
             super().__init__(name=name)
 
     root = StandardReadable(name="root")
-    root.leaves = DeviceVector({1: Leaf(), 2: Leaf()})
+    root.leaves = leaves = DeviceVector({1: Leaf(), 2: Leaf()})
     root.set_name("root")
-    leaf = root.leaves[2]
+    leaf = leaves[2]
     leaf.set_readable_format(leaf.sig, Format.HINTED_SIGNAL)
 
     root.reset_readable_formats()
@@ -566,35 +576,38 @@ async def test_readables_registered_before_super_init_survive():
 async def test_set_readable_format_keeps_position_when_reformatting():
     # Changing a format must not reorder hints
     sr = StandardReadable(name="sr")
-    sr.one, _ = soft_signal_r_and_setter(int, 0, name="one")
-    sr.two, _ = soft_signal_r_and_setter(int, 0, name="two")
-    sr.set_readable_format(sr.one, Format.HINTED_SIGNAL)
-    sr.set_readable_format(sr.two, Format.HINTED_SIGNAL)
-    assert sr.hints == {"fields": [sr.one.name, sr.two.name]}
+    one, _ = soft_signal_r_and_setter(int, 0, name="one")
+    sr.one = one
+    two, _ = soft_signal_r_and_setter(int, 0, name="two")
+    sr.two = two
+    sr.set_readable_format(one, Format.HINTED_SIGNAL)
+    sr.set_readable_format(two, Format.HINTED_SIGNAL)
+    assert sr.hints == {"fields": [one.name, two.name]}
 
-    sr.set_readable_format(sr.one, Format.HINTED_UNCACHED_SIGNAL)
-    assert sr.hints == {"fields": [sr.one.name, sr.two.name]}
+    sr.set_readable_format(one, Format.HINTED_UNCACHED_SIGNAL)
+    assert sr.hints == {"fields": [one.name, two.name]}
 
 
 async def test_set_readable_format_affects_staging_of_later_runs():
     sr = StandardReadable(name="sr")
-    sr.sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
-    sr.set_readable_format(sr.sig, Format.HINTED_SIGNAL)
+    sig, _ = soft_signal_r_and_setter(int, 0, name="sig")
+    sr.sig = sig
+    sr.set_readable_format(sig, Format.HINTED_SIGNAL)
 
     await sr.stage()
-    assert await sr.sig.read(cached=True)
+    assert await sig.read(cached=True)
     await sr.unstage()
 
     # Dropping the signal means the next run does not monitor it
-    sr.set_readable_format(sr.sig, None)
+    sr.set_readable_format(sig, None)
     await sr.stage()
     with pytest.raises(RuntimeError, match="not being monitored"):
-        await sr.sig.read(cached=True)
+        await sig.read(cached=True)
     await sr.unstage()
 
 
 def test_set_readable_format_rejects_non_signal_for_signal_format():
     sr = StandardReadable(name="sr")
-    sr.child = Device(name="child")
+    sr.child = child = Device(name="child")
     with pytest.raises(TypeError, match="is not a SignalR"):
-        sr.set_readable_format(sr.child, Format.CONFIG_SIGNAL)
+        sr.set_readable_format(child, Format.CONFIG_SIGNAL)
