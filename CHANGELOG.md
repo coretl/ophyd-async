@@ -12,6 +12,35 @@
 - The areaDetector driver and plugin classes declare their own read and configuration signals, so a plugin registered as a `CHILD` of an `AreaDetector` adds them to `read()` and `read_configuration()`.
 - `ADAcquireLogic` sets `WaitForPlugins` at `stage()`, from its new `wait_for_plugins` argument (default on), rather than `AreaDetector` hiding it.
 
+### Migrating detectors
+
+These names are removed with no deprecation period:
+
+- `adcore.PluginSignalDataLogic`: register the plugin signal on the detector. `ADAcquireLogic` already sets `WaitForPlugins`, which the data logic used to do.
+
+  ```python
+  # old
+  det.add_detector_logics(PluginSignalDataLogic(det.driver, det.stats.total))
+  # new
+  det.set_readable_format(det.stats.total, StandardReadableFormat.HINTED_UNCACHED_SIGNAL)
+  ```
+
+  For the old `hinted=False`, use `UNCACHED_SIGNAL`.
+- `SignalDataProvider` and `ReadableDataProvider`, with `DetectorDataLogic.prepare_single()`: a data logic that returned one from `prepare_single()` is deleted, and the signals it read are registered on the detector as above. `prepare_unbounded()` and `StreamableDataProvider` are unchanged.
+- `DetectorTriggerLogic.config_sigs()`: delete the method and register each signal it returned as configuration, on the detector or on the child that declares it. `get_deadtime()` still looks them up by signal.
+
+  ```python
+  # old
+  class MyTriggerLogic(DetectorTriggerLogic):
+      def config_sigs(self) -> set[SignalR]:
+          return {self.driver.model}
+
+  # new: declare it on the driver IO class...
+  model: A[SignalR[str], PvSuffix("Model_RBV"), StandardReadableFormat.CONFIG_SIGNAL]
+  # ...or register it on the detector
+  det.set_readable_format(det.driver.model, StandardReadableFormat.CONFIG_SIGNAL)
+  ```
+
 ### Added
 
 - `StandardReadable.set_readable_format()` changes what a child contributes to `read()`, `read_configuration()` and `hints` at runtime, like `Kind` in ophyd v1, and replaces the now deprecated `add_readables()`. `reset_readable_formats()` undoes these changes on a Device and every `StandardReadable` below it. `store_snapshot()` and `retrieve_snapshot()` save and restore every readable format, with the signal values, as a `DeviceSnapshot`, which resolves its paths against the Device when it is made. Apply one with `apply_settings(snapshot.settings)` then `apply_readable_formats(snapshot.device, snapshot.formats)`, which resets every `StandardReadable` in the tree to its construction defaults before setting the stored formats. A snapshot stores a child that was registered at construction and then removed as `null`, and leaves a child registered outside its owner out, so a snapshot stored before a child existed loads into a newer Device and keeps its default for it. `set_readable_format()` raises `TypeError` for a format that is not a `StandardReadableFormat` or `None`, and warns after construction if the child is not within the Device, as its format will not be stored.
