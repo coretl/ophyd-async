@@ -62,6 +62,6 @@ settings:
 version: 1
 ```
 
-Every format is stored, not only those changed since construction, so applying a snapshot gives the same formats even if the class defaults have changed since it was stored. Applying gives each [](#StandardReadable) in the tree exactly the formats listed for it: a child that is not listed, such as `temperature` above, stops contributing. With `only_config=True`, [](#store_snapshot) stores only the configuration values but still stores every format.
+Every format is stored, not only those changed since construction, so applying a snapshot gives the same formats even if the class defaults have changed since it was stored. Applying gives each [](#StandardReadable) in the tree exactly the formats listed for it: a child that is not listed, such as `temperature` above, stops contributing. A child registered from outside its owner has no path to store it against, so it is warned about when storing and left alone when applying. With `only_config=True`, [](#store_snapshot) stores only the configuration values but still stores every format.
 
 A file with no `version`, stored before readable formats were, holds only signal values. It still loads, and its `snapshot.formats` is `None`, which [](#apply_readable_formats) takes as "leave the formats alone".

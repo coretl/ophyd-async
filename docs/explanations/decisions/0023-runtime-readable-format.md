@@ -85,7 +85,8 @@ version: 1
   for an empty key. `:` cannot appear in a dotted path.
 - Keying by owner allows one child registered on two owners with different formats, and
   reaches nested children such as `driver.acquire_time` and `DeviceVector` elements.
-- A child outside its owner has no path from it, so it is warned about and not stored.
+- A child outside its owner has no path from it, so it is warned about and not stored,
+  and applying a snapshot leaves it alone.
 - A config-only `store_snapshot` still stores formats, as they decide which signals are
   configuration.
 - The device type is not stored: nothing at runtime would act on a mismatch, and it would
@@ -133,5 +134,5 @@ snapshot plans, and delegate to them.
 
 - A Device can switch, save and restore techniques at runtime.
 - `add_readables` is deprecated in favour of `set_readable_format`.
-- A runtime change to a device registered outside its owner has no stable path, so it is
-  not stored.
+- The format of a device registered outside its owner has no stable path, so it is not
+  stored.

@@ -171,7 +171,8 @@ def apply_readable_formats(
 
     A child that is already registered keeps its position in `hints`. A
     `StandardReadable` in the tree that is not in `formats` is left with no
-    registered children.
+    registered children within it. A registered child that is not within its
+    owner is left alone, as `store_snapshot` cannot store it.
 
     :param device: The root of the tree.
     :param formats:
@@ -198,8 +199,9 @@ def apply_readable_formats(
         ]
         for owner in readables:
             owner_formats = formats.get(owner, {})
+            within_owner = set(walk_devices(owner).values())
             for child, _ in owner.get_readable_formats():
-                if child not in owner_formats:
+                if child in within_owner and child not in owner_formats:
                     owner.set_readable_format(child, None)
             for child, format in owner_formats.items():
                 owner.set_readable_format(child, format)

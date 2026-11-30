@@ -435,7 +435,7 @@ async def test_store_snapshot_only_config_still_stores_formats(RE, tmp_path):
     RE(my_plan())
 
 
-async def test_store_snapshot_warns_and_skips_a_readable_outside_the_tree(RE, tmp_path):
+async def test_snapshot_skips_and_keeps_a_readable_outside_the_tree(RE, tmp_path):
     """A child registered from outside the tree has no path to store it against.
 
     See https://github.com/bluesky/ophyd-async/issues/1402.
@@ -457,6 +457,13 @@ async def test_store_snapshot_warns_and_skips_a_readable_outside_the_tree(RE, tm
                 "settings": {"sig": 1.0},
                 "formats": {"sig": "CONFIG_SIGNAL"},
             }
+        snapshot = yield from retrieve_snapshot(provider, "outsider", device)
+        yield from apply_readable_formats(snapshot.device, snapshot.formats)
+        # Applying the snapshot does not drop what it could not store
+        assert list(device.get_readable_formats()) == [
+            (sig, Format.CONFIG_SIGNAL),
+            (outsider, Format.CONFIG_SIGNAL),
+        ]
 
     RE(my_plan())
 
