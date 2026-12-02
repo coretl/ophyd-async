@@ -513,17 +513,25 @@ class StandardReadable(
             self.set_readable_format(device, format)
 
 
-def _config_signals_below(device: Device) -> Iterator[Device]:
-    """Yield the devices registered as CONFIG_SIGNAL at or below a Device."""
+def _config_signals(device: Device) -> Iterator[SignalR]:
+    """Yield every `SignalR` registered as CONFIG_SIGNAL at or below a Device.
+
+    Reads the readable registry rather than calling `read_configuration()`, so it
+    does no I/O and includes read-only signals such as `ADBaseIO.model`. It follows
+    each `StandardReadable`'s `CHILD` entries and looks through any other Device.
+    """
     if isinstance(device, StandardReadable):
-        for child, format in device.get_readable_formats():
-            if format is StandardReadableFormat.CONFIG_SIGNAL:
-                yield child
-            elif format is StandardReadableFormat.CHILD:
-                yield from _config_signals_below(child)
+        for entry in device.get_readable_formats():
+            match entry:
+                case (signal, StandardReadableFormat.CONFIG_SIGNAL):
+                    yield signal
+                case (child, StandardReadableFormat.CHILD):
+                    yield from _config_signals(child)
+                case _:
+                    pass
     else:
         for _, child in device.children():
-            yield from _config_signals_below(child)
+            yield from _config_signals(child)
 
 
 async def walk_config_signals(device: Device) -> dict[str, SignalRW]:
@@ -538,7 +546,7 @@ async def walk_config_signals(device: Device) -> dict[str, SignalRW]:
     paths = {dev: path for path, dev in walk_devices(device).items()}
     return {
         paths[signal]: signal
-        for signal in _config_signals_below(device)
+        for signal in _config_signals(device)
         if isinstance(signal, SignalRW) and signal in paths
     }
 
