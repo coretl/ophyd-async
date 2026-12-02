@@ -22,7 +22,6 @@ from ophyd_async.core import (
     Table,
     walk_config_signals,
     walk_devices,
-    walk_rw_signals,
 )
 
 from ._utils import T
@@ -99,7 +98,7 @@ def get_current_settings(
     if only_config:
         signals = yield from wait_for_awaitable(walk_config_signals(device))
     else:
-        signals = walk_rw_signals(device)
+        signals = walk_devices(device, SignalRW)
     named_values = yield from _get_values_of_signals(signals)
     signal_values = {signals[name]: value for name, value in named_values.items()}
     return Settings(device, signal_values)
@@ -126,7 +125,7 @@ def store_snapshot(
     if only_config:
         signals = yield from wait_for_awaitable(walk_config_signals(device))
     else:
-        signals = walk_rw_signals(device)
+        signals = walk_devices(device, SignalRW)
     values = yield from _get_values_of_signals(signals)
     data = {
         "version": _SNAPSHOT_VERSION,
@@ -171,19 +170,6 @@ def retrieve_snapshot(
     return DeviceSnapshot(device, settings, formats)
 
 
-def _reset_standard_readables(device: Device) -> None:
-    """Reset the formats of the nearest `StandardReadable`s at or below a Device.
-
-    Each reset covers the `StandardReadable`s below it, so these are the only ones
-    that need calling.
-    """
-    if isinstance(device, StandardReadable):
-        device.reset_readable_formats()
-    else:
-        for _, child in device.children():
-            _reset_standard_readables(child)
-
-
 @plan
 def apply_readable_formats(
     device: Device, formats: ReadableFormats | None
@@ -215,7 +201,14 @@ def apply_readable_formats(
             raise TypeError(f"Signal formats given for non-SignalR {not_signals}")
         # Reset the whole tree first, so anything the formats do not mention is
         # at its construction default, then set what they do mention
-        _reset_standard_readables(device)
+        # Each reset covers the StandardReadables below it, so only the nearest
+        # ones need calling
+        if isinstance(device, StandardReadable):
+            device.reset_readable_formats()
+        else:
+            nearest = walk_devices(device, StandardReadable, recurse_on_match=False)
+            for readable in nearest.values():
+                readable.reset_readable_formats()
         for owner, owner_formats in formats.items():
             for child, format in owner_formats.items():
                 owner.set_readable_format(child, format)
