@@ -505,7 +505,6 @@ async def test_store_snapshot_only_config_still_stores_formats(RE, tmp_path):
     device = StandardReadable(name="dev")
     device.config = config = soft_signal_rw(float, 1.0)
     device.other = other = soft_signal_rw(float, 2.0)
-    device.set_name("dev")
     device.set_readable_format(config, Format.CONFIG_SIGNAL)
     device.set_readable_format(other, Format.HINTED_SIGNAL)
 
