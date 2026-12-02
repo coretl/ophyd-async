@@ -17,7 +17,7 @@ from event_model import DataKey
 
 from ._device import Device, DeviceMap, DeviceVector
 from ._protocol import AsyncConfigurable, AsyncReadable, AsyncStageable
-from ._signal import SignalR, walk_devices
+from ._signal import SignalR, SignalRW, walk_devices
 from ._standard_base import _StandardBase
 from ._utils import _gather_or_cancel_all, merge_gathered_dicts
 
@@ -517,6 +517,36 @@ def _standard_readables_below(device: Device) -> Iterator[StandardReadable]:
             yield child
         else:
             yield from _standard_readables_below(child)
+
+
+def _config_signals_below(device: Device) -> Iterator[Device]:
+    """Yield the devices registered as CONFIG_SIGNAL at or below a Device."""
+    if isinstance(device, StandardReadable):
+        for child, format in device.get_readable_formats():
+            if format is StandardReadableFormat.CONFIG_SIGNAL:
+                yield child
+            elif format is StandardReadableFormat.CHILD:
+                yield from _config_signals_below(child)
+    else:
+        for _, child in device.children():
+            yield from _config_signals_below(child)
+
+
+async def walk_config_signals(device: Device) -> dict[str, SignalRW]:
+    """Find the SignalRWs registered as CONFIG_SIGNAL in a Device tree.
+
+    The tree is followed through each `StandardReadable`'s `CHILD` entries and
+    through any other Device. A signal outside the tree is left out.
+
+    :param device: The Device to search.
+    :return: The SignalRWs by their dotted attribute path from the Device.
+    """
+    paths = {dev: path for path, dev in walk_devices(device).items()}
+    return {
+        paths[signal]: signal
+        for signal in _config_signals_below(device)
+        if isinstance(signal, SignalRW) and signal in paths
+    }
 
 
 #: The readable formats of the `StandardReadable`s in a Device tree:

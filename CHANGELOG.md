@@ -19,6 +19,7 @@
 ### Changed
 
 - `DeviceMap` raises `ValueError` for a key containing `.` or `:`, as the path of a child must stay unique and splittable.
+- `walk_config_signals()` finds configuration signals from the registered readable formats, not `read_configuration()`, so a `Configurable` that is not a `StandardReadable` contributes nothing.
 
 ## [0.22.0] - 2026-12-01
 
