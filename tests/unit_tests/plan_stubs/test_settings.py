@@ -390,6 +390,37 @@ async def test_apply_snapshot_applies_the_settings_with_the_given_plan(
     ]
 
 
+async def test_only_config_applies_and_retrieves_just_the_config_signals(
+    RE, beamline: _Beamline, tmp_path
+):
+    provider = YamlSettingsProvider(tmp_path)
+    # Energy is not a config signal once hinted, and the snapshot records that
+    beamline.set_readable_format(beamline.energy, Format.HINTED_SIGNAL)
+
+    def my_plan():
+        yield from store_snapshot(provider, "all", beamline)
+        yield from bps.abs_set(beamline.energy, 1.0, wait=True)
+        yield from bps.abs_set(beamline.temperature, 2.0, wait=True)
+
+        with pytest.warns(DeprecationWarning):
+            retrieved = yield from retrieve_settings(
+                provider, "all", beamline, only_config=True
+            )
+        assert dict(retrieved) == {
+            beamline.temperature: 20.0,
+            beamline.mirror.pitch: 1.0,
+        }
+
+        beamline.reset_readable_formats()
+        snapshot = yield from retrieve_snapshot(provider, "all", beamline)
+        yield from apply_snapshot(snapshot, only_config=True)
+        # Energy is hinted again, so it is left as it was
+        assert (yield from bps.rd(beamline.energy)) == 1.0
+        assert (yield from bps.rd(beamline.temperature)) == 20.0
+
+    RE(my_plan())
+
+
 def test_apply_readable_formats_resets_a_tree_under_a_plain_device(RE):
     root = Device(name="root")
     root.beamline = beamline = _Beamline()
@@ -629,10 +660,7 @@ async def test_deprecated_settings_stubs_warn_and_still_work(
             assert stored["formats"]["energy"] == "CONFIG_SIGNAL"
         else:
             with pytest.warns(DeprecationWarning, match="retrieve_snapshot"):
-                # only_config has no effect, so the non-config energy is retrieved
-                settings = yield from retrieve_settings(
-                    provider, "old", beamline, only_config=True
-                )
+                settings = yield from retrieve_settings(provider, "old", beamline)
             # The formats are ignored
             assert dict(settings) == {beamline.energy: 3.0}
 
