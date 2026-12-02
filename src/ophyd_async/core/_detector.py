@@ -34,10 +34,10 @@ from event_model import DataKey
 from pydantic import Field, NonNegativeInt, PositiveInt, computed_field
 
 from ._data_providers import StreamableDataProvider
+from ._device import Device
 from ._readable import (
     StandardReadable,
     StandardReadableFormat,
-    _config_signals,
 )
 from ._settings import Settings
 from ._signal import (
@@ -363,6 +363,26 @@ class _KickoffCtx:
     collections_written: int
     collections_requested: int
     is_last_kickoff: bool
+
+
+def _config_signals(device: Device) -> set[SignalR]:
+    """Return every `Signal` contributing to a Device's `read_configuration()`.
+
+    Reads the readable registry rather than calling `read_configuration()`, so it
+    does no I/O and includes read-only `SignalR`s such as `ADBaseIO.model`.
+    Recurses into children registered as [](#StandardReadableFormat.CHILD).
+    """
+    signals: set[SignalR] = set()
+    if isinstance(device, StandardReadable):
+        for entry in device.get_readable_formats():
+            match entry:
+                case (signal, StandardReadableFormat.CONFIG_SIGNAL):
+                    signals.add(signal)
+                case (child, StandardReadableFormat.CHILD):
+                    signals |= _config_signals(child)
+                case _:
+                    pass
+    return signals
 
 
 class StandardDetector(
