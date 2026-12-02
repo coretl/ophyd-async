@@ -280,6 +280,22 @@ def apply_settings(settings: Settings) -> MsgGenerator[None]:
 
 
 @plan
+def apply_snapshot(
+    snapshot: DeviceSnapshot,
+    apply_settings_plan: Callable[[Settings], MsgGenerator[None]] = apply_settings,
+) -> MsgGenerator[None]:
+    """Apply a snapshot's readable formats, then its settings, to its Device.
+
+    :param snapshot: The snapshot, from [](#retrieve_snapshot).
+    :param apply_settings_plan:
+        The plan to apply the settings with, such as [](#apply_panda_settings) for
+        a PandA.
+    """
+    yield from apply_readable_formats(snapshot.device, snapshot.formats)
+    yield from apply_settings_plan(snapshot.settings)
+
+
+@plan
 def apply_settings_if_different(
     settings: Settings,
     apply_plan: Callable[[Settings], MsgGenerator[None]],

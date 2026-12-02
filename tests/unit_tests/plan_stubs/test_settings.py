@@ -22,6 +22,7 @@ from ophyd_async.plan_stubs import (
     apply_readable_formats,
     apply_settings,
     apply_settings_if_different,
+    apply_snapshot,
     get_current_settings,
     retrieve_settings,
     retrieve_snapshot,
@@ -271,8 +272,7 @@ async def test_snapshot_round_trip_through_yaml(RE, beamline: _Beamline, tmp_pat
 
         # Restores the values and the formats
         snapshot = yield from retrieve_snapshot(provider, "scan", beamline)
-        yield from apply_settings(snapshot.settings)
-        yield from apply_readable_formats(snapshot.device, snapshot.formats)
+        yield from apply_snapshot(snapshot)
         assert (yield from bps.rd(beamline.energy)) == 9.0
         assert _formats(beamline) == scanning
 
@@ -358,6 +358,36 @@ async def test_apply_readable_formats_keeps_defaults_for_what_the_file_omits(
     RE(my_plan())
 
     assert _formats(beamline) == expected(beamline)
+
+
+async def test_apply_snapshot_applies_the_settings_with_the_given_plan(
+    RE, beamline: _Beamline, tmp_path
+):
+    provider = YamlSettingsProvider(tmp_path)
+    applied = []
+
+    def my_apply_settings(settings):
+        applied.append(dict(settings.items()))
+        yield from bps.null()
+
+    def my_plan():
+        beamline.set_readable_format(beamline.temperature, None)
+        yield from store_snapshot(provider, "scan", beamline)
+        beamline.reset_readable_formats()
+        snapshot = yield from retrieve_snapshot(provider, "scan", beamline)
+        yield from apply_snapshot(snapshot, apply_settings_plan=my_apply_settings)
+
+    RE(my_plan())
+
+    assert [sig.name for sig in applied[0]] == [
+        "beamline-energy",
+        "beamline-mirror-pitch",
+        "beamline-temperature",
+    ]
+    assert _formats(beamline)[0] == [
+        (beamline.energy, Format.CONFIG_SIGNAL),
+        (beamline.mirror, Format.CHILD),
+    ]
 
 
 def test_apply_readable_formats_resets_a_tree_under_a_plain_device(RE):
