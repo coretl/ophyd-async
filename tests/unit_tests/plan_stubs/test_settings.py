@@ -391,49 +391,65 @@ def _snapshot_text(settings: str = "{}", formats: str = "{}") -> str:
 
 
 @pytest.mark.parametrize(
-    "text, message",
+    "text, error, message",
     [
-        ("energy: 3.0\nenergyy: 4.0\n", r"Unknown signal names \['energyy'\]"),
+        (
+            "energy: 3.0\nenergyy: 4.0\n",
+            NameError,
+            r"Unknown signal names \['energyy'\]",
+        ),
         (
             _snapshot_text(settings="{energy: 3.0, energyy: 4.0}"),
+            NameError,
             r"Unknown signal names \['energyy'\]",
         ),
         (
             _snapshot_text(formats="{nope: CHILD}"),
+            NameError,
             r"Unknown readable format paths \[\('', 'nope'\)\]",
         ),
         (
             _snapshot_text(formats="{'mirror:nope': CHILD}"),
+            NameError,
             r"Unknown readable format paths \[\('mirror', 'nope'\)\]",
         ),
         (
             _snapshot_text(formats="{'nope:energy': CHILD}"),
+            NameError,
             r"Unknown readable format paths \[\('nope', 'energy'\)\]",
         ),
         # The owner is a SignalRW, not a StandardReadable
         (
             _snapshot_text(formats="{'energy:x': CHILD}"),
+            NameError,
             r"owners that are not a StandardReadable \['energy'\]",
         ),
         # Every bad path is reported, not just the first
         (
             _snapshot_text(formats="{gone: CHILD, 'nope:x': CHILD, 'energy:x': CHILD}"),
+            NameError,
             r"Unknown readable format paths \[\('', 'gone'\), \('nope', 'x'\)\]; "
             r".*\['energy'\]",
         ),
+        (
+            _snapshot_text(formats="{energy: NOT_A_FORMAT}"),
+            ValueError,
+            "NOT_A_FORMAT",
+        ),
+        ("version: 2\n", ValueError, "'bad' has unknown version 2"),
     ],
 )
-async def test_retrieve_snapshot_with_a_stale_path_raises_before_anything_is_written(
-    RE, beamline: _Beamline, tmp_path, text, message
+async def test_retrieve_snapshot_with_bad_contents_raises_before_anything_is_written(
+    RE, beamline: _Beamline, tmp_path, text, error, message
 ):
     provider = YamlSettingsProvider(tmp_path)
-    (tmp_path / "stale.yaml").write_text(text)
+    (tmp_path / "bad.yaml").write_text(text)
     beamline.set_readable_format(beamline.energy, Format.HINTED_SIGNAL)
     before = _formats(beamline)
 
     def my_plan():
-        with pytest.raises(NameError, match=message):
-            yield from retrieve_snapshot(provider, "stale", beamline)
+        with pytest.raises(error, match=message):
+            yield from retrieve_snapshot(provider, "bad", beamline)
 
     RE(my_plan())
     # Neither the value nor the formats were touched
@@ -463,29 +479,6 @@ def test_snapshot_formats_resolve_against_the_device(
     beamline: _Beamline, formats, expected
 ):
     assert DeviceSnapshot(beamline, {}, formats).formats == expected(beamline)
-
-
-@pytest.mark.parametrize(
-    "text, message",
-    [
-        (_snapshot_text(formats="{energy: NOT_A_FORMAT}"), "NOT_A_FORMAT"),
-        ("version: 2\n", "'bad' has unknown version 2"),
-    ],
-)
-async def test_retrieve_snapshot_with_bad_contents_raises_before_anything_is_written(
-    RE, beamline: _Beamline, tmp_path, text, message
-):
-    provider = YamlSettingsProvider(tmp_path)
-    (tmp_path / "bad.yaml").write_text(text)
-    before = _formats(beamline)
-
-    def my_plan():
-        with pytest.raises(ValueError, match=message):
-            yield from retrieve_snapshot(provider, "bad", beamline)
-
-    RE(my_plan())
-    assert await beamline.energy.get_value() == 7.0
-    assert _formats(beamline) == before
 
 
 def test_snapshot_views_are_copies(beamline: _Beamline):
