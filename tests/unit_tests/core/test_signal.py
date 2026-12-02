@@ -152,12 +152,6 @@ async def test_signal_connects_with_force_reconnect(caplog):
     assert num_occurrences(f"Connecting to {signal.source}", caplog.text) == 2
 
 
-async def time_taken_by(coro) -> float:
-    start = time.monotonic()
-    await coro
-    return time.monotonic() - start
-
-
 async def test_set_and_wait_for_value_same_set_as_read():
     signal = epics_signal_rw(int, "pva://pv", name="signal")
     await signal.connect(mock=True)
@@ -498,21 +492,14 @@ async def test_wait_for_value_with_value():
         match="signal didn't match 'something' in 0.1s, last value 'blah'",
     ):
         await wait_for_value(signal, "something", timeout=0.1)
-    # Generous upper bound: the value already matches, so this returns
-    # almost immediately - the bound only guards against a hang. A tight
-    # bound (e.g. 0.1s) can spuriously fail on a slow/loaded runner.
-    assert await time_taken_by(wait_for_value(signal, "blah", timeout=2)) < 1.0
-    t = asyncio.create_task(
-        time_taken_by(wait_for_value(signal, "something else", timeout=2))
-    )
-    await asyncio.sleep(0.1)
+    # The value already matches, so this returns without it having to change
+    await wait_for_value(signal, "blah", timeout=2)
+    # A value that doesn't match yet leaves the wait pending until it changes
+    t = asyncio.create_task(wait_for_value(signal, "something else", timeout=2))
+    await wait_for_pending_wakeups()
     assert not t.done()
     set_mock_value(signal, "something else")
-    # Upper bound loosened generously: after the value is set, the wait
-    # should resolve quickly, but a slow/loaded runner can push this past a
-    # tight bound. The lower bound still guards that the wait genuinely
-    # waited through the 0.1s sleep.
-    assert 0.05 < await t < 1.9
+    await t
 
 
 async def test_wait_for_value_with_function():
@@ -528,21 +515,13 @@ async def test_wait_for_value_with_function():
         match="signal didn't match less_than_42 in 0.1s, last value 45.8",
     ):
         await wait_for_value(signal, less_than_42, timeout=0.1)
-    t = asyncio.create_task(
-        time_taken_by(wait_for_value(signal, less_than_42, timeout=2))
-    )
-    await asyncio.sleep(0.1)
+    t = asyncio.create_task(wait_for_value(signal, less_than_42, timeout=2))
+    await wait_for_pending_wakeups()
     assert not t.done()
     set_mock_value(signal, 41)
-    # Upper bound loosened generously: after the value is set, the wait
-    # should resolve quickly, but a slow/loaded runner can push this past a
-    # tight bound. The lower bound still guards that the wait genuinely
-    # waited through the 0.1s sleep.
-    assert 0.05 < await t < 1.9
-    # Generous upper bound: the value already matches, so this returns
-    # almost immediately - the bound only guards against a hang. A tight
-    # bound (e.g. 0.1s) can spuriously fail on a slow/loaded runner.
-    assert await time_taken_by(wait_for_value(signal, less_than_42, timeout=2)) < 1.0
+    await t
+    # The value already matches, so this returns without it having to change
+    await wait_for_value(signal, less_than_42, timeout=2)
 
 
 @pytest.mark.parametrize(
