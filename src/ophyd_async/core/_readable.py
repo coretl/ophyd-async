@@ -324,7 +324,9 @@ class StandardReadable(
                     already_parsed += list(value)
                 elif key == "gridding":
                     if (already_set := hints.get(key, None)) and already_set != value:
-                        raise RuntimeError("Hint key 'gridding' may not be overridden.")
+                        raise RuntimeError(
+                            f"{self.name}: Hint key 'gridding' may not be overridden."
+                        )
                     hints["gridding"] = value  # type: ignore
 
         if flattened_fields:
