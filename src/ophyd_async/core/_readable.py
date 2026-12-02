@@ -461,7 +461,11 @@ class StandardReadable(
     def get_readable_formats(
         self, *, include_removed: bool = False
     ) -> Iterator[tuple[Device, StandardReadableFormat | None]]:
-        """Yield each registered child and its format, in registration order.
+        """Yield each registered child and its format.
+
+        Children registered during construction come first, in construction
+        order, even if removed and re-added, then later children in the order
+        they were added.
 
         A Device that does not contribute is not yielded. It is safe to call
         [](#StandardReadable.set_readable_format) while iterating.
