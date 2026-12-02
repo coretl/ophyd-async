@@ -122,7 +122,7 @@ def store_snapshot(
     values = yield from _get_values_of_signals(signals)
     data = {
         "version": _SNAPSHOT_VERSION,
-        "settings": values,
+        "settings": dict(sorted(values.items())),
         "formats": _stored_formats(device),
     }
     yield from wait_for_awaitable(provider.store(name, data))

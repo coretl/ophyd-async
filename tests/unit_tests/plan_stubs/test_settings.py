@@ -252,16 +252,16 @@ async def test_snapshot_round_trip_through_yaml(RE, beamline: _Beamline, tmp_pat
 
         # Every format is stored, and a removed default is stored as null
         assert (tmp_path / "scan.yaml").read_text() == (
-            "formats:\n"
-            "  energy: HINTED_SIGNAL\n"
-            "  mirror: CHILD\n"
-            "  mirror:pitch: HINTED_SIGNAL\n"
-            "  temperature: null\n"
+            "version: 1\n"
             "settings:\n"
             "  energy: 9.0\n"
             "  mirror.pitch: 1.0\n"
             "  temperature: 20.0\n"
-            "version: 1\n"
+            "formats:\n"
+            "  energy: HINTED_SIGNAL\n"
+            "  mirror: CHILD\n"
+            "  temperature: null\n"
+            "  mirror:pitch: HINTED_SIGNAL\n"
         )
 
         # Back to how it was constructed
@@ -277,6 +277,31 @@ async def test_snapshot_round_trip_through_yaml(RE, beamline: _Beamline, tmp_pat
         assert _formats(beamline) == scanning
 
     RE(my_plan())
+
+
+async def test_snapshot_keeps_the_order_readables_were_added_in(
+    RE, beamline: _Beamline, tmp_path
+):
+    provider = YamlSettingsProvider(tmp_path)
+    # Added after construction, in an order that is not alphabetical
+    zeta = soft_signal_rw(float, 1.0)
+    alpha = soft_signal_rw(float, 2.0)
+    setattr(beamline, "zeta", zeta)  # noqa: B010
+    setattr(beamline, "alpha", alpha)  # noqa: B010
+    beamline.set_readable_format(zeta, Format.HINTED_SIGNAL)
+    beamline.set_readable_format(alpha, Format.HINTED_SIGNAL)
+    added = beamline.hints
+
+    def my_plan():
+        yield from store_snapshot(provider, "added", beamline)
+        beamline.reset_readable_formats()
+        snapshot = yield from retrieve_snapshot(provider, "added", beamline)
+        yield from apply_readable_formats(snapshot.device, snapshot.formats)
+
+    RE(my_plan())
+
+    assert beamline.hints == added
+    assert added.get("fields", [])[-2:] == ["beamline-zeta", "beamline-alpha"]
 
 
 @pytest.mark.parametrize(
