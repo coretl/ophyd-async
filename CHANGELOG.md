@@ -14,13 +14,19 @@
 - `ADAcquireLogic` sets `WaitForPlugins` at `stage()`, from its new `wait_for_plugins` argument (default on), rather than `AreaDetector` hiding it.
 - `StandardDetector` is now a `StandardFlyable` whose `logic` is a `DetectorLogic` holding the trigger, acquire and data logics (see ADR 0026): build it in a `logic` `@cached_property` rather than passing logics to `__init__()`. `add_detector_logics()` is removed; use `DetectorLogic.with_device()` for an ad-hoc detector.
 - `DetectorAcquireLogic.start_acquiring()` and `wait_for_idle()` become one `acquire()`, an async generator that starts acquiring, yields once armed, then waits until idle. It must clean up what it started if it is closed at its `yield`.
-- A data logic inherits `UnboundedDataLogic` and implements one `start_provider()`, replacing `prepare_unbounded()` (see ADR 0025). `prepare()` raises if two serving data logics make the same datakey.
+- A data logic inherits `BoundedDataLogic`, told the number of collections in the scan, or `UnboundedDataLogic`, and implements one `start_provider()`, replacing `prepare_unbounded()` (see ADR 0025). `prepare()` raises if two serving data logics make the same datakey.
 - `DataProvider`, the new base of `StreamableDataProvider`, has an abstract `start_new_resources(origin)`. `make_stream_docs(collections_written, collections_per_event)` becomes `make_stream_docs(index)` and `make_datakeys(collections_per_event)` becomes `make_datakeys()`. `StreamResourceDataProvider` takes `collections_written` (was `collections_written_signal`) and `collections_per_event`, and loses `last_emitted`.
 - A registered signal with the same name as a datakey a serving data provider makes is left out of `read()` and `describe()`, so the provider's data replaces it.
 - `StandardDetector.events_to_kickoff` is removed: `kickoff()` requests the whole prepared scan, and a second `kickoff()` needs a new `prepare()` (see ADR 0026).
 - `kickoff()` during or after a `StandardDetector.trigger()` raises `TransitionError`. After a failed `trigger()`, `unstage()` and `stage()` the detector before using it again.
 - `TriggerInfo.number_of_events` must be positive.
-- `adcore.ADWriterFactory` factories take `always_enable`, default `False`: a plugin whose `EnableCallbacks` is off at the first `prepare()` sits out until the next `stage()`. Pass `always_enable=True` to keep the HDF writer always on.
+- `adcore.ADWriterFactory` is renamed `ADDataFactory`, and the old name is deprecated. It is built with keywords only, `build` replacing `writer_cls`, `writer_suffix` and `writer_name`. Its factories take `always_enable`, default `False`: a plugin whose `EnableCallbacks` is off at the first `prepare()` sits out until the next `stage()`. Pass `always_enable=True` to keep the HDF writer always on.
+- `setup_ndstats_sum` is removed: list the stats plugin in `ADDataFactory.hdf(ndattribute_sources=)` instead. Each `NDStatsIO` statistic is named after its scalar signal wherever it appears, so `det-sum` is now `det-stats-total`.
+- The datakey of an NDAttribute from the user's XML is its name prefixed by the image's datakey, so `sample-temp` stamped with the `det` image is now `det-sample-temp`. The HDF dataset keeps the attribute's name.
+- `AreaDetector` registers every plugin as a `CHILD` readable, so their read, configuration and hinted signals appear in the detector's `read()`, `read_configuration()` and `hints`. Opt a plugin out with `set_readable_format(plugin, None)`.
+- `AreaDetector` leaves out of `read()`, `describe()` and `hints` the signals of a plugin or statistic switched off at the first `prepare()` after `stage()`, and a later `prepare()` raises if those switches have changed.
+- `NDROIStatIO.stage()` names each channel `<plugin name>-<Name PV>`, which changes the datakey of every ROI stat signal. Unused channels are left out of `read()`, `describe()` and `hints`.
+- `adcore.prepare_filter` sets `enable_filter` to False for a single exposure.
 
 ### Migrating detectors
 
@@ -55,9 +61,12 @@ These names are removed with no deprecation period:
 
 - `walk_devices(device, match, recurse_on_match)` returns only the Devices that are instances of `match`, which defaults to `Device`. With `recurse_on_match=False` it does not look below a match, so `walk_devices(device, StandardReadable, recurse_on_match=False)` finds the nearest `StandardReadable`s.
 - `StandardReadable.set_readable_format()` changes what a child contributes to `read()`, `read_configuration()` and `hints` at runtime, like `Kind` in ophyd v1, and replaces the now deprecated `add_readables()`. `reset_readable_formats()` undoes these changes on a Device and every `StandardReadable` below it. `store_snapshot()` and `retrieve_snapshot()` save and restore every readable format, with the signal values, as a `DeviceSnapshot`, which resolves its paths against the Device when it is made. Apply one with `apply_settings(snapshot.settings)` then `apply_readable_formats(snapshot.device, snapshot.formats)`, which resets every `StandardReadable` in the tree to its construction defaults before setting the stored formats. A snapshot stores a child that was registered at construction and then removed as `null`, and leaves a child registered outside its owner out, so a snapshot stored before a child existed loads into a newer Device and keeps its default for it. `set_readable_format()` raises `TypeError` for a format that is not a `StandardReadableFormat` or `None`, and warns after construction if the child is not within the Device, as its format will not be stored.
-- `UnboundedDataLogic`, `DetectorLogic` and `DataProvider` in `ophyd_async.core`.
+- `BoundedDataLogic`, `UnboundedDataLogic`, `DetectorLogic`, `DataProvider`, `PageableDataProvider` and `EventPageDataProvider` in `ophyd_async.core`. A detector whose providers make event pages publishes them from `collect_pages()`.
 - `TriggerInfo.flush_period`, the seconds between flushes of the data being written. `ADHDFDataLogic` sizes its HDF chunks from it (#1309).
 - A `StandardDetector` with no data logic can be kicked off.
+- `DetectorSuppressLogic`, set as `DetectorLogic.suppress`, names the readables a detector's data hides.
+- `adcore.TimeSeriesDataLogic` and `ADDataFactory.time_series(plugin)` publish the time series of an `NDPluginStats` or `NDPluginROIStat` as event pages, for an areaDetector that writes no file.
+- `NDParam`, `NDPluginBaseIO.get_enabled_params()`, `NDStatsIO.ts_plugin`, `NDROIStatTSControl`, the `ts_*` time series signals of `NDStatsIO` and `NDROIStatNIO`, and `NDROIStatNIO.net`.
 
 ### Deprecated
 
@@ -74,7 +83,7 @@ These names are removed with no deprecation period:
 ### Fixed
 
 - `unstage()` now cancels a running `StandardDetector.trigger()`, and closes an acquisition that an externally triggered `prepare()` armed and nothing ran.
-- A data provider carried over to the next `prepare()` no longer includes collections written before it in its first stream datum.
+- A data provider carried over to the next `prepare()` no longer includes collections written before it in its first event page or stream datum.
 
 ## [0.22.0] - 2026-12-01
 
