@@ -163,6 +163,19 @@ def retrieve_snapshot(
     return DeviceSnapshot(device, settings, formats)
 
 
+def _reset_standard_readables(device: Device) -> None:
+    """Reset the formats of the nearest `StandardReadable`s at or below a Device.
+
+    Each reset covers the `StandardReadable`s below it, so these are the only ones
+    that need calling.
+    """
+    if isinstance(device, StandardReadable):
+        device.reset_readable_formats()
+    else:
+        for _, child in device.children():
+            _reset_standard_readables(child)
+
+
 @plan
 def apply_readable_formats(
     device: Device, formats: ReadableFormats | None
@@ -194,9 +207,7 @@ def apply_readable_formats(
             raise TypeError(f"Signal formats given for non-SignalR {not_signals}")
         # Reset the whole tree first, so anything the formats do not mention is
         # at its construction default, then set what they do mention
-        for readable in (device, *walk_devices(device).values()):
-            if isinstance(readable, StandardReadable):
-                readable.reset_readable_formats()
+        _reset_standard_readables(device)
         for owner, owner_formats in formats.items():
             for child, format in owner_formats.items():
                 owner.set_readable_format(child, format)
