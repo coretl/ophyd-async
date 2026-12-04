@@ -513,6 +513,27 @@ class StandardReadable(
             self.set_readable_format(device, format)
 
 
+def _config_signals(device: Device) -> Iterator[SignalR]:
+    """Yield every `SignalR` registered as CONFIG_SIGNAL at or below a Device.
+
+    Reads the readable registry rather than calling `read_configuration()`, so it
+    does no I/O and includes read-only signals such as `ADBaseIO.model`. It follows
+    each `StandardReadable`'s `CHILD` entries and looks through any other Device.
+    """
+    if isinstance(device, StandardReadable):
+        for entry in device.get_readable_formats():
+            match entry:
+                case (signal, StandardReadableFormat.CONFIG_SIGNAL):
+                    yield signal
+                case (child, StandardReadableFormat.CHILD):
+                    yield from _config_signals(child)
+                case _:
+                    pass
+    else:
+        for _, child in device.children():
+            yield from _config_signals(child)
+
+
 def walk_config_signals(device: Device) -> dict[str, SignalRW]:
     """Find the SignalRWs that a `StandardReadable` in a Device tree marks as config.
 
