@@ -108,7 +108,7 @@ async def test_open_returns_correct_descriptors_and_resources(
 
     await hdf_panda.kickoff()
     set_mock_value(hdf_panda.data.num_captured, 7)
-    docs = [doc async for doc in hdf_panda.collect_asset_docs()]
+    docs = [doc async for doc in hdf_panda.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     sr = docs[: len(table)]
     sd = docs[len(table) :]
 
@@ -208,11 +208,11 @@ async def test_flyscan_documents(hdf_panda: HDFPanda, tmp_path):
     await hdf_panda.kickoff()
     status = hdf_panda.complete()
     # Check it makes nothing
-    docs = [doc async for doc in hdf_panda.collect_asset_docs()]
+    docs = [doc async for doc in hdf_panda.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert docs == []
     # Make 2 and 1/3 events and check they are produced
     set_mock_value(hdf_panda.data.num_captured, 7)
-    docs = [doc async for doc in hdf_panda.collect_asset_docs()]
+    docs = [doc async for doc in hdf_panda.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     sr = docs[:2]
     sd = docs[2:]
     assert sr == [
@@ -263,7 +263,7 @@ async def test_flyscan_documents(hdf_panda: HDFPanda, tmp_path):
     # Update and check it completes
     set_mock_value(hdf_panda.data.num_captured, 15)
     set_mock_value(hdf_panda.pcap.active, False)
-    docs = [doc async for doc in hdf_panda.collect_asset_docs()]
+    docs = [doc async for doc in hdf_panda.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert docs == [
         (
             "stream_datum",
@@ -307,7 +307,7 @@ async def test_flyscan_documents(hdf_panda: HDFPanda, tmp_path):
     status = hdf_panda.complete()
     set_mock_value(hdf_panda.data.num_captured, 24)
     set_mock_value(hdf_panda.pcap.active, False)
-    docs = [doc async for doc in hdf_panda.collect_asset_docs()]
+    docs = [doc async for doc in hdf_panda.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     new_sr = docs[:2]
     assert new_sr == [(name, {**doc, "uid": ANY}) for name, doc in sr]
     assert {doc["uid"] for _, doc in new_sr}.isdisjoint(doc["uid"] for _, doc in sr)
@@ -382,7 +382,7 @@ async def test_uc8_step_scan_stages_first_and_emits_stream_assets(
     # The external trigger fires and the PandA captures the point
     set_mock_value(hdf_panda.data.num_captured, 1)
     await status
-    docs = [doc async for doc in hdf_panda.collect_asset_docs()]
+    docs = [doc async for doc in hdf_panda.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert [(n, d.get("data_key")) for n, d in docs[:2]] == [
         ("stream_resource", "x"),
         ("stream_resource", "y"),

@@ -9,8 +9,8 @@ Partly superseded by [ADR 0024](0024-standard-detector-is-a-standard-readable.md
 made `StandardDetector` a `StandardReadable` and removed the `prepare_single` tier along
 with `ReadableDataProvider`.
 
-[ADR 0025](0025-data-logics-start-providers.md) replaced `prepare_unbounded` with
-`start_provider`.
+[ADR 0025](0025-bounded-data-logic-tier.md) replaced `prepare_unbounded` with
+`start_provider` and added a bounded tier.
 
 ## Context
 

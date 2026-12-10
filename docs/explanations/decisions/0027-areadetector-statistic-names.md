@@ -1,0 +1,126 @@
+# 27. One name per areaDetector statistic, chosen by the plugin's switches
+
+Date: 2026-11-03
+
+## Status
+
+Accepted
+
+## Context
+
+An areaDetector statistic, such as a stats plugin's total, can reach the documents in
+three ways:
+
+- the scalar signal, read once per event when the plugin is registered as a readable,
+- its time series, read back from the plugin's buffer by the bounded tier of
+  [ADR 0025](0025-bounded-data-logic-tier.md),
+- an NDAttribute that the HDF writer puts in the file.
+
+[ADR 0026](0026-detector-is-a-flyable.md) lets the data a detector makes replace a
+registered readable of the same name. That works only if all three ways give a statistic
+the same name. Fly scanning with an HDF writer and a time series together was #1364.
+
+## Decision
+
+### With a file writer, stats go in the file; without one, in the time series
+
+The HDF writer already puts NDAttributes in the file, so only a detector that writes no
+file needs `TimeSeriesDataLogic`. A plugin has one time series control for about twenty
+arrays, so one logic reads them all, rather than several logics fighting over the
+control. It serves both `NDStatsIO` and `NDROIStatIO`, with a small helper per plugin
+type, because the two differ only in how they arm, post and stop.
+
+### Each statistic has one name
+
+A statistic is named after its scalar signal (`det-stats-total`) whether it is read per
+event, as a time series or as an NDAttribute. That is the name a user already gets by
+registering the signal. So whichever way serves the scan replaces the others, with no
+configuration. `setup_ndstats_sum` is removed.
+
+An NDAttribute from the user's own XML has only the name in the file. Its datakey is that
+name prefixed by the image's datakey (`det-sample-temp`). Only the data logic knows the
+image's full datakey, and the prefix keeps the same attribute apart when two detectors or
+two writers stamp it.
+
+`NDROIStatIO` names each channel at `stage()`, as `<plugin name>-<Name PV>` with the PV
+sanitised, or with the channel number if `Name` is empty. So the names say what each
+channel measures. Naming at `stage()` keeps asking for the enabled params free of side
+effects. Two channels with the same name raise there.
+
+### The plugin's PVs decide which statistics are used
+
+The plugin's switches make the IOC produce the data, and settings already store them.
+Switches in Python could only disagree with them.
+
+- `NDPluginBaseIO.get_enabled_params()` returns the `NDParam`s that the plugin's own
+  switches have on, such as `ComputeStatistics` or an ROI channel's `Use`. It returns
+  `None` if the plugin's switches gate none of its read signals. It ignores
+  `EnableCallbacks`, which its callers check once.
+- `published_params(plugin)` returns the enabled params of an enabled plugin whose signal
+  is registered to be read. The HDF writer's NDAttributes and the time series both
+  publish exactly these, so each publishes what the other would.
+- `AreaDetector`'s `DetectorSuppressLogic` ([ADR 0026](0026-detector-is-a-flyable.md))
+  walks the detector's readable tree through its `CHILD` formats, not the Device tree, so
+  it finds a stats plugin registered under an ROI plugin. It hides every read signal of a
+  disabled plugin, as that produces nothing. For an enabled plugin it hides the read
+  signals its params leave out.
+- Only a plugin whose switches no logic writes may gate its readables. Then the hidden
+  set can be read before the trigger logic is prepared. Stats and ROI stat plugins are
+  such plugins: a logic is given them by reference and only reads their switches. The
+  process plugin and the circular buffer are not `StandardReadable`, so they have nothing
+  to read or hide and are not asked.
+
+Only the plugin registered as a readable hints a statistic, whichever way serves it.
+
+### A logic writes only the switches of the plugins it owns
+
+A logic owns the circular buffer its acquire logic is given, the process plugin its
+trigger logic is given, its own writer, and the `TS:` time series plugin inside a stats
+plugin. It may switch on only these. It only reads the switches of every other plugin,
+to decide what to publish. No logic writes the `EnableCallbacks`, `ComputeStatistics`
+or ROI channel `Use` of a stats or ROI stat plugin.
+
+- `AreaDetector`'s `plugins` holds all the detector's plugins by attribute name: those the
+  caller passes and those the detector makes, such as the circular buffer and the process
+  plugin of `proc_suffix`. A detector without a plugin leaves its name out, so `plugins`
+  holds no `None`.
+- Every plugin is an attribute of the detector and is registered as a readable.
+  `set_readable_format(plugin, None)` opts one out. This replaces the per-plugin opt-in
+  of [ADR 0024](0024-standard-detector-is-a-standard-readable.md), because a plugin that
+  is not read cannot hint the statistics that the other ways publish.
+- The factories get all the plugins, so the HDF writer parses the NDAttributes of the
+  process plugin too. A factory that takes a plugin by reference requires it to be in
+  `plugins`, since a plugin outside it is never connected.
+  `ADDataFactory.hdf(ndattribute_sources=)` and `ADDataFactory.time_series` raise
+  `ValueError` when the detector is made if it is not.
+- The HDF writer knows nothing about stats. `ADDataFactory.hdf(ndattribute_sources=)`
+  lists the plugins whose NDAttributes it writes, so two writers can each write only
+  their own ROIs.
+- A writer's `always_enable` says whether its logic switches it on at `stage()` (`True`),
+  or sits out the stage if the user left it off at the first `prepare()` (`False`, the
+  default). A detector with no writer is valid: its data is read from the plugins.
+- No plugin's `NDArrayPort` is checked, and the chain upstream of a plugin is not walked.
+  It can cross IOCs over PVA, and the wiring is the user's business. The one exception is
+  the circular buffer of `ADContAcqAcquireLogic`, which must read straight from the
+  driver, else `stage()` raises.
+
+### A time series page is read only once the arrays hold it
+
+Both plugins post their arrays only when full, on Stop or Read, or about once a second. A
+page read between posts would be short. So:
+
+- The provider is given a `refresh`, which requests a Read before each page. That posts
+  the arrays so far without stopping the buffer. It lives on the provider, because the
+  provider decides when a page is read.
+- A Read can complete before the waveforms process. So the provider watches each array
+  with `observe_value` until it holds the page, for at most `ARRAY_WAIT_TIMEOUT`.
+- The arrays hold `NCHANS` elements. `start_provider` checks the timestamp waveform's
+  `NELM`, and raises at `prepare()` if the scan is longer. `TSNumPoints` cannot be used
+  for this, because only the ROI stat plugin clamps it to `NCHANS`.
+
+## Consequences
+
+- Fly scanning an areaDetector with an HDF writer and a time series works, closing #1364.
+- `setup_ndstats_sum` is removed, and its `det-sum` is now `det-stats-total`.
+- A statistic is switched on and off with the plugin's PVs, not with arguments to the
+  data logics.
