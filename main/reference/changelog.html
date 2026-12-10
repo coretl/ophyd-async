@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Changelog &#8212; ophyd-async 0.1.dev1073+gc9b952835 documentation</title>
+    <title>Changelog &#8212; ophyd-async 0.1.dev1076+gde2940561 documentation</title>
   
   
   
@@ -41,7 +41,7 @@
   <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8" />
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8" />
 
-    <script src="../_static/documentation_options.js?v=172e75b6"></script>
+    <script src="../_static/documentation_options.js?v=3e5cab70"></script>
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -136,8 +136,8 @@
       
     
     
-    <img src="../_static/ophyd-async-logo.svg" class="logo__image only-light" alt="ophyd-async 0.1.dev1073+gc9b952835 documentation - Home"/>
-    <img src="../_static/ophyd-async-logo.svg" class="logo__image only-dark pst-js-only" alt="ophyd-async 0.1.dev1073+gc9b952835 documentation - Home"/>
+    <img src="../_static/ophyd-async-logo.svg" class="logo__image only-light" alt="ophyd-async 0.1.dev1076+gde2940561 documentation - Home"/>
+    <img src="../_static/ophyd-async-logo.svg" class="logo__image only-dark pst-js-only" alt="ophyd-async 0.1.dev1076+gde2940561 documentation - Home"/>
   
   
 </a></div>
@@ -545,9 +545,16 @@
 <h1>Changelog<a class="headerlink" href="#changelog" title="Link to this heading">#</a></h1>
 <section id="unreleased">
 <h2>Unreleased<a class="headerlink" href="#unreleased" title="Link to this heading">#</a></h2>
+<section id="added">
+<h3>Added<a class="headerlink" href="#added" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">EigerDetectorIO.hv_reset</span></code> triggers an HV reset and waits up to <code class="docutils literal notranslate"><span class="pre">hv_reset_duration</span></code> plus <code class="docutils literal notranslate"><span class="pre">DEFAULT_TIMEOUT</span></code> for it to finish.</p></li>
+</ul>
+</section>
 <section id="changed">
 <h3>Changed<a class="headerlink" href="#changed" title="Link to this heading">#</a></h3>
 <ul class="simple">
+<li><p>Requires <code class="docutils literal notranslate"><span class="pre">bluesky&gt;=1.16</span></code> and <code class="docutils literal notranslate"><span class="pre">aioca&gt;=2.0</span></code> (with the <code class="docutils literal notranslate"><span class="pre">ca</span></code> extra), replacing the pre-release lower bounds, and <code class="docutils literal notranslate"><span class="pre">scanspec&lt;2</span></code>, as scanspec 2.0 removes the API ophyd-async uses.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">DeviceMap</span></code> raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> for a key containing <code class="docutils literal notranslate"><span class="pre">.</span></code> or <code class="docutils literal notranslate"><span class="pre">:</span></code>, as the path of a child must stay unique and splittable.</p></li>
 </ul>
 </section>
@@ -573,8 +580,8 @@
 <li><p><code class="docutils literal notranslate"><span class="pre">Motor.unstage()</span></code> always writes <code class="docutils literal notranslate"><span class="pre">.STOP</span></code> and waits for <code class="docutils literal notranslate"><span class="pre">.DMOV</span></code>.</p></li>
 </ul>
 </section>
-<section id="added">
-<h3>Added<a class="headerlink" href="#added" title="Link to this heading">#</a></h3>
+<section id="id2">
+<h3>Added<a class="headerlink" href="#id2" title="Link to this heading">#</a></h3>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">watch_readback()</span></code> reports move progress from a <code class="docutils literal notranslate"><span class="pre">FlyableLogic</span></code> hook; <code class="docutils literal notranslate"><span class="pre">SimMotor.prepare()</span></code> and <code class="docutils literal notranslate"><span class="pre">complete()</span></code> now report progress.</p></li>
 </ul>
@@ -587,23 +594,23 @@
 </ul>
 </section>
 </section>
-<section id="id2">
-<h2>[0.21.6] - 2026-11-30<a class="headerlink" href="#id2" title="Link to this heading">#</a></h2>
 <section id="id3">
-<h3>Added<a class="headerlink" href="#id3" title="Link to this heading">#</a></h3>
+<h2>[0.21.6] - 2026-11-30<a class="headerlink" href="#id3" title="Link to this heading">#</a></h2>
+<section id="id4">
+<h3>Added<a class="headerlink" href="#id4" title="Link to this heading">#</a></h3>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">cancel_and_wait()</span></code> cancels tasks and waits for all of them to end.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">plugins_with_proc()</span></code> adds the process plugin to a detector’s <code class="docutils literal notranslate"><span class="pre">plugins</span></code>; <code class="docutils literal notranslate"><span class="pre">&quot;proc&quot;</span></code> is now reserved, pass <code class="docutils literal notranslate"><span class="pre">proc_suffix</span></code> instead.</p></li>
 </ul>
 </section>
-<section id="id4">
-<h3>Changed<a class="headerlink" href="#id4" title="Link to this heading">#</a></h3>
+<section id="id5">
+<h3>Changed<a class="headerlink" href="#id5" title="Link to this heading">#</a></h3>
 <ul class="simple">
 <li><p>Breaking: <code class="docutils literal notranslate"><span class="pre">WatchableAsyncStatus</span></code> accepts only async generators.</p></li>
 </ul>
 </section>
-<section id="id5">
-<h3>Fixed<a class="headerlink" href="#id5" title="Link to this heading">#</a></h3>
+<section id="id6">
+<h3>Fixed<a class="headerlink" href="#id6" title="Link to this heading">#</a></h3>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">add_children_as_readables()</span></code> keeps declaration order, so <code class="docutils literal notranslate"><span class="pre">hints</span></code>, <code class="docutils literal notranslate"><span class="pre">read()</span></code> and <code class="docutils literal notranslate"><span class="pre">describe()</span></code> no longer vary between runs.</p></li>
 </ul>
@@ -659,19 +666,20 @@
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#unreleased">Unreleased</a><ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#added">Added</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#changed">Changed</a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id1">[0.22.0] - 2026-12-01</a><ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#breaking-changes">Breaking changes</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#added">Added</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id2">Added</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#fixed">Fixed</a></li>
 </ul>
 </li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id2">[0.21.6] - 2026-11-30</a><ul class="pst-show_toc_level nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id3">Added</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id4">Changed</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id5">Fixed</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id3">[0.21.6] - 2026-11-30</a><ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id4">Added</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id5">Changed</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id6">Fixed</a></li>
 </ul>
 </li>
 </ul>
