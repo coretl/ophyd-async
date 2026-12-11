@@ -649,7 +649,10 @@ async def test_put_completion(
     start = time.monotonic()
     await slow_seq.set(1)
     stop = time.monotonic()
-    assert stop - start == pytest.approx(0.5, rel=0.1)
+    # Only a lower bound: the put cannot complete before the IOC's 0.5s sequence
+    # does, but a loaded runner can overshoot it by any amount. That a put which
+    # doesn't wait returns promptly is checked below.
+    assert stop - start >= 0.45
 
     # Then, make sure if we don't wait it returns ~instantly. It actually takes
     # 0.5-2.5ms, so this bound is not measuring speed - it only has to tell "did
@@ -729,7 +732,10 @@ async def test_signal_timestamp_is_same_format_as_soft_signal_timestamp(
     real_data = await real_sig.read()
     sim_data = await sim_sig.read()
 
-    assert abs(real_data[""]["timestamp"] - sim_data[""]["timestamp"]) < 0.1
+    # Only the format is under test (seconds since the epoch), so the tolerance
+    # just has to be far below the decades or factor of 1000 that a wrong epoch
+    # or unit would give, not tight enough for a loaded runner to break
+    assert abs(real_data[""]["timestamp"] - sim_data[""]["timestamp"]) < 10
 
 
 @pytest.mark.parametrize("protocol", get_args(Protocol))
