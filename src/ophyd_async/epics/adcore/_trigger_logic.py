@@ -101,18 +101,23 @@ async def _exposures_per_collection_from_filter(
 
 
 async def trigger_info_from_driver(
-    driver: ADBaseIO, process_plugin: NDProcessIO | None = None
+    driver: ADBaseIO,
+    process_plugin: NDProcessIO | None = None,
+    has_acquire_period: bool = True,
 ) -> TriggerInfo:
     """Read the default TriggerInfo for AD detectors back from the driver.
 
     :param driver: The driver to read num_images, acquire_time and acquire_period from
     :param process_plugin: The NDProcessIO plugin filtering exposures, if any
+    :param has_acquire_period:
+        Whether the detector has an acquire period. If not, it is not read back, so
+        the implicit prepare never writes it.
     """
-    num_images, livetime, period = await asyncio.gather(
+    num_images, livetime = await asyncio.gather(
         driver.num_images.get_value(),
         driver.acquire_time.get_value(),
-        driver.acquire_period.get_value(),
     )
+    period = await driver.acquire_period.get_value() if has_acquire_period else livetime
     exposures_per_collection = await _exposures_per_collection_from_filter(
         process_plugin
     )
