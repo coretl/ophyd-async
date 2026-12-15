@@ -97,10 +97,12 @@ from ._protocol import (
     Watcher,
 )
 from ._readable import (
+    ReadableContribution,
     ReadableEntry,
     ReadableFormats,
     StandardReadable,
     StandardReadableFormat,
+    get_readable_contributions,
     walk_config_signals,
 )
 from ._settings import Settings, SettingsProvider
@@ -281,7 +283,9 @@ __all__ = [
     "StandardReadable",
     "StandardReadableFormat",
     "ReadableEntry",
+    "ReadableContribution",
     "ReadableFormats",
+    "get_readable_contributions",
     # Detector
     "DetectorTrigger",
     "TriggerInfo",
