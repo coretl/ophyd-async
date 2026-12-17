@@ -413,7 +413,7 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             uri=f"{path_info.directory_uri}{path_info.filename}.h5",
             resources=[main_dataset] + ndattribute_datasets,
             mimetype="application/x-hdf5",
-            collections_written=self.writer.num_captured,
+            collections_written_signal=self.writer.num_captured,
             collections_per_event=collections_per_event,
             flush_signal=self.writer.flush_now,
         )
@@ -487,7 +487,7 @@ class ADMultipartDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             uri=path_info.directory_uri,
             resources=[main_dataset],
             mimetype=self.mimetype,
-            collections_written=self.writer.num_captured,
+            collections_written_signal=self.writer.num_captured,
             collections_per_event=collections_per_event,
         )
 

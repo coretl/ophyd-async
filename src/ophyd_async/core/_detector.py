@@ -615,7 +615,7 @@ def _made_for(ctx: DetectorCtx) -> tuple[str, int, float, float]:
 async def _unbounded_written(ctx: DetectorCtx) -> list[int]:
     """The collections each unbounded provider has written."""
     return await asyncio.gather(
-        *(p.collections_written.get_value() for p in ctx.unbounded_providers)
+        *(p.collections_written_signal.get_value() for p in ctx.unbounded_providers)
     )
 
 
@@ -645,19 +645,19 @@ def _bounded_origin(ctx: DetectorCtx) -> int:
 
 
 def _collections_offset(ctx: DetectorCtx) -> dict[SignalR[int], int]:
-    """The offset from each provider's `collections_written` to the scan count.
+    """The offset from each provider's `collections_written_signal` to the scan count.
 
-    Added to `collections_written` it gives the collections since `prepare()`:
-    positive for a bounded data logic, which only counts from the current step
-    point, and negative for an unbounded one, which counts from before
-    `prepare()`.
+    Added to `collections_written_signal` it gives the collections since
+    `prepare()`: positive for a bounded data logic, which only counts from the
+    current step point, and negative for an unbounded one, which counts from
+    before `prepare()`.
     """
     cpe = ctx.trigger_info.collections_per_event
     bounded = _bounded_origin(ctx) * cpe
     unbounded = -ctx.unbounded_start_collections
     return {
-        **{p.collections_written: bounded for p in ctx.bounded_providers},
-        **{p.collections_written: unbounded for p in ctx.unbounded_providers},
+        **{p.collections_written_signal: bounded for p in ctx.bounded_providers},
+        **{p.collections_written_signal: unbounded for p in ctx.unbounded_providers},
     }
 
 
