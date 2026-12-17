@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from unittest.mock import MagicMock
 
 import pytest
+from event_model import DataKey
 
 from ophyd_async.core import (
     AsyncStatus,
@@ -17,6 +18,7 @@ from ophyd_async.core import (
     StandardReadable,
     TransitionError,
     YamlSettingsProvider,
+    get_readable_contributions,
     merge_gathered_dicts,
     soft_signal_r_and_setter,
     soft_signal_rw,
@@ -963,6 +965,28 @@ async def test_a_readable_device_map_contributes_its_entries():
     ]
 
 
+def test_get_readable_contributions_expands_containers():
+    """Yield the entries of containers, and of a readable that is a container."""
+    stage = _Stage()
+    stage.set_readable_format(stage.settings, Format.CONFIG_SIGNAL)
+    stage.axes["x"] = x = _Axis()
+    stage.readbacks[1] = readback = soft_signal_r_and_setter(float)[0]
+    stage.settings["gain"] = gain = soft_signal_rw(float)
+    writers = WritersWithMemberFirst(num_writers=2)
+
+    assert list(get_readable_contributions(stage)) == [
+        (x, Format.CHILD),
+        (readback, Format.HINTED_SIGNAL),
+        (gain, Format.CONFIG_SIGNAL),
+    ]
+    assert list(get_readable_contributions(writers)) == [
+        (writers.chunk_size, Format.CONFIG_SIGNAL),
+        (writers[1], Format.CHILD),
+        (writers[2], Format.CHILD),
+    ]
+    assert list(get_readable_contributions(stage.settings)) == []
+
+
 @pytest.mark.parametrize(
     "writers", [lambda: WritersWithMemberAfter(num_writers=1), WritersByName]
 )
@@ -1010,3 +1034,60 @@ def test_a_readable_container_snapshot_holds_its_member_formats_only(RE, tmp_pat
 
     RE(my_plan())
     assert list(fresh.get_readable_formats()) == [(fresh.member, Format.HINTED_SIGNAL)]
+
+
+class _Suppressing(StandardReadable):
+    """A readable that is told which names to suppress, as a detector would."""
+
+    def __init__(self, name: str = ""):
+        self.suppressed: dict[str, DataKey] = {}
+        super().__init__(name)
+        self._suppressed_datakeys_funcs += (lambda: self.suppressed,)
+
+
+class _Pair(StandardReadable):
+    """A child that reads two hinted signals, to be suppressed from its parent."""
+
+    def __init__(self, name: str = ""):
+        with self.add_children_as_readables(Format.HINTED_SIGNAL):
+            self.one = soft_signal_rw(int, 1)
+            self.two = soft_signal_rw(int, 2)
+        super().__init__(name)
+
+
+async def _suppressing(suppressed: dict[str, DataKey]) -> _Suppressing:
+    sr = _Suppressing("sr")
+    sr.pair = pair = _Pair()
+    sr.sig = sig = soft_signal_rw(int, 3)
+    sr.set_readable_format(pair, Format.CHILD)
+    sr.set_readable_format(sig, Format.HINTED_SIGNAL)
+    sr.set_name("sr")
+    await sr.connect(mock=True)
+    sr.suppressed = suppressed
+    return sr
+
+
+async def _datakeys() -> dict[str, DataKey]:
+    return await (await _suppressing({})).describe()
+
+
+@pytest.mark.parametrize("suppressed_name", ["sr-sig", "sr-pair-two"])
+async def test_a_replaced_name_is_dropped_from_read_and_describe_but_kept_in_hints(
+    suppressed_name: str,
+):
+    replacement = (await _datakeys())[suppressed_name]
+    sr = await _suppressing({suppressed_name: replacement})
+
+    expected = {"sr-pair-one", "sr-pair-two", "sr-sig"} - {suppressed_name}
+    assert set(await sr.read()) == expected
+    assert set(await sr.describe()) == expected
+    assert sr.hints == {"fields": ["sr-pair-one", "sr-pair-two", "sr-sig"]}
+
+
+async def test_a_replacement_of_a_different_dtype_is_a_duplicate_datakey():
+    replacement = (await _datakeys())["sr-sig"]
+    replacement["dtype_numpy"] = "<f8"
+    sr = await _suppressing({"sr-sig": replacement})
+
+    with pytest.raises(ValueError, match=r"duplicate datakeys \['sr-sig'\]"):
+        await sr.describe()

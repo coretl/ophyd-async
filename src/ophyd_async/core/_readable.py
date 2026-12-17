@@ -4,8 +4,8 @@ from collections.abc import (
     Awaitable,
     Callable,
     Generator,
-    Iterable,
     Iterator,
+    Mapping,
     Sequence,
 )
 from contextlib import contextmanager
@@ -21,7 +21,12 @@ from ._device_filler import _get_device_dict_child_datatype
 from ._protocol import AsyncConfigurable, AsyncReadable, AsyncStageable
 from ._signal import SignalR, SignalRW, walk_devices
 from ._standard_base import _StandardBase
-from ._utils import _gather_or_cancel_all, get_origin_class, merge_gathered_dicts
+from ._utils import (
+    _gather_or_cancel_all,
+    get_origin_class,
+    merge_dicts,
+    merge_gathered_dicts,
+)
 
 
 class StandardReadableFormat(Enum):
@@ -81,32 +86,45 @@ SignalChild = SignalR | DeviceVector[SignalR] | DeviceMap[SignalR]
 #: `DeviceMap` of them, has a signal format.
 ReadableEntry = tuple[Device, Literal[Format.CHILD]] | tuple[SignalChild, SignalFormat]
 
-Contribution = tuple[Device, Literal[Format.CHILD]] | tuple[SignalR, SignalFormat]
+#: A child and its format as the verbs read them. Only a `SignalR` has a signal
+#: format.
+ReadableContribution = (
+    tuple[Device, Literal[Format.CHILD]] | tuple[SignalR, SignalFormat]
+)
 
 
-def _expand_containers(entries: Iterable[ReadableEntry]) -> Iterator[Contribution]:
-    """Yield each registered child, with a container replaced by its entries.
+def get_readable_contributions(device: Device) -> Iterator[ReadableContribution]:
+    """Yield each child that contributes to the verbs of a Device, and its format.
 
-    A container registered as `CHILD` that is itself readable or configurable is
-    yielded as it is, so its own verbs run.
+    For a `StandardReadable` this is each registered child, with a `DeviceVector` or
+    `DeviceMap` replaced by its entries, each with the container's format, unless it
+    is registered as `CHILD` and is readable or configurable itself. If the Device
+    is also a `DeviceVector` or `DeviceMap`, its own entries follow as `CHILD`. Any
+    other Device yields nothing.
     """
+    entries: list[ReadableEntry] = []
+    if isinstance(device, StandardReadable):
+        entries.extend(device.get_readable_formats())
+        if isinstance(device, DeviceVector | DeviceMap):
+            # Looked up now, so entries a connector adds at connect count
+            entries.extend((entry, Format.CHILD) for entry in device.values())
     for entry in entries:
         match entry:
-            # pyright needs these two branches spelled out to infer Contribution
-            case (device, Format.CHILD):
-                if isinstance(device, DeviceVector | DeviceMap) and not isinstance(
-                    device, AsyncReadable | AsyncConfigurable
+            # pyright needs these two branches spelled out to infer ReadableContribution
+            case (child, Format.CHILD):
+                if isinstance(child, DeviceVector | DeviceMap) and not isinstance(
+                    child, AsyncReadable | AsyncConfigurable
                 ):
-                    for child in device.values():
-                        yield child, Format.CHILD
+                    for grandchild in child.values():
+                        yield grandchild, Format.CHILD
                 else:
-                    yield device, Format.CHILD
-            case (device, format):
-                if isinstance(device, DeviceVector | DeviceMap):
-                    for signal in device.values():
+                    yield child, Format.CHILD
+            case (child, format):
+                if isinstance(child, DeviceVector | DeviceMap):
+                    for signal in child.values():
                         yield signal, format
                 else:
-                    yield device, format
+                    yield child, format
 
 
 def _contributor_types(device: Device) -> set[type]:
@@ -201,6 +219,10 @@ class StandardReadable(
         Callable[[], Awaitable[dict[str, DataKey]]], ...
     ] = ()
     _hints_funcs: tuple[Callable[[], Iterator[Hints]], ...] = ()
+    # The names of registered children that something else provides instead, by
+    # name so a child's own children are covered. Each is dropped from read() and
+    # describe() after checking it against the DataKey, and kept in hints.
+    _suppressed_datakeys_funcs: tuple[Callable[[], Mapping[str, DataKey]], ...] = ()
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -215,20 +237,11 @@ class StandardReadable(
         self._describe_configuration_funcs += (self.__on_describe_configuration,)
         self._hints_funcs += (self.__on_hints,)
 
-    def __contributions(self) -> Iterator[Contribution]:
-        """Yield each registered child, then each entry if this is a container."""
-        yield from _expand_containers(self._readables.values())
-        # Looked up when a verb runs, so entries a connector adds at connect count
-        if isinstance(self, DeviceVector | DeviceMap):
-            yield from _expand_containers(
-                (entry, Format.CHILD) for entry in self.values()
-            )
-
     def _stageables(self) -> Iterator[AsyncStageable]:
         # HINTED_SIGNAL stages so that caching is set up and read() is fast; a
         # CHILD stages because it may have staging of its own. The uncached and
         # config formats deliberately do not.
-        for entry in self.__contributions():
+        for entry in get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncStageable):
@@ -252,7 +265,7 @@ class StandardReadable(
     async def __on_describe_configuration(self) -> dict[str, DataKey]:
         """What the registered children contribute to `describe_configuration()`."""
         coros = []
-        for entry in self.__contributions():
+        for entry in get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncConfigurable):
@@ -271,7 +284,7 @@ class StandardReadable(
     async def __on_read_configuration(self) -> dict[str, Reading]:
         """What the registered children contribute to `read_configuration()`."""
         coros = []
-        for entry in self.__contributions():
+        for entry in get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncConfigurable):
@@ -287,10 +300,18 @@ class StandardReadable(
                     pass
         return await merge_gathered_dicts(coros)
 
+    def _suppressed_datakeys(self) -> dict[str, DataKey]:
+        return merge_dicts(func() for func in self._suppressed_datakeys_funcs)
+
     async def __on_describe(self) -> dict[str, DataKey]:
-        """What the registered children contribute to `describe()`."""
+        """What the registered children contribute to `describe()`.
+
+        Every signal with a replacement is described too, to check the
+        replacement can stand in for it.
+        """
         coros = []
-        for entry in self.__contributions():
+        replacements = self._suppressed_datakeys()
+        for entry in get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncReadable):
@@ -304,12 +325,29 @@ class StandardReadable(
                     coros.append(signal.describe())
                 case (_, Format.CONFIG_SIGNAL):
                     pass
-        return await merge_gathered_dicts(coros)
+        datakeys = await merge_gathered_dicts(coros)
+        # A replacement needs the signal's dtype, and its shape or that shape with
+        # one extra leading dimension, e.g. one per collection of an event
+        mismatched = []
+        for key in sorted(datakeys.keys() & replacements.keys()):
+            signal, data = datakeys[key], replacements[key]
+            same_dtype = signal.get("dtype_numpy") == data.get("dtype_numpy")
+            same_shape = signal["shape"] in (data["shape"], data["shape"][1:])
+            if not (same_dtype and same_shape):
+                mismatched.append(key)
+        if mismatched:
+            raise ValueError(
+                f"{self.name}: duplicate datakeys {mismatched}: registered signals "
+                "with a different shape or dtype from the data that would replace "
+                "them, so rename one of them"
+            )
+        return {k: v for k, v in datakeys.items() if k not in replacements}
 
     async def __on_read(self) -> dict[str, Reading]:
         """What the registered children contribute to `read()`."""
         coros = []
-        for entry in self.__contributions():
+        suppressed = self._suppressed_datakeys()
+        for entry in get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncReadable):
@@ -323,11 +361,12 @@ class StandardReadable(
                     coros.append(signal.read(cached=False))
                 case (_, Format.CONFIG_SIGNAL):
                     pass
-        return await merge_gathered_dicts(coros)
+        readings = await merge_gathered_dicts(coros)
+        return {k: v for k, v in readings.items() if k not in suppressed}
 
     def __on_hints(self) -> Iterator[Hints]:
         """What the registered children contribute to `hints`."""
-        for entry in self.__contributions():
+        for entry in get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, HasHints):
@@ -631,7 +670,7 @@ def _config_signals(device: Device) -> Iterator[SignalR]:
     each `StandardReadable`'s `CHILD` entries and looks through any other Device.
     """
     if isinstance(device, StandardReadable):
-        for entry in _expand_containers(device.get_readable_formats()):
+        for entry in get_readable_contributions(device):
             match entry:
                 case (signal, StandardReadableFormat.CONFIG_SIGNAL):
                     yield signal
@@ -661,7 +700,7 @@ def walk_config_signals(device: Device) -> dict[str, SignalRW]:
     config_signals = {
         child
         for readable in readables
-        for child, format in _expand_containers(readable.get_readable_formats())
+        for child, format in get_readable_contributions(readable)
         if format is StandardReadableFormat.CONFIG_SIGNAL
     }
     signals = walk_devices(device, match=SignalRW)

@@ -1,8 +1,10 @@
 from collections.abc import Callable
+from unittest.mock import call
 
 import pytest
 
 from ophyd_async.core import (
+    DEFAULT_TIMEOUT,
     SignalRW,
     StaticPathProvider,
     callback_on_mock_put,
@@ -19,6 +21,7 @@ from ophyd_async.epics import (
     adsimdetector,
     advimba,
 )
+from ophyd_async.testing import assert_has_calls
 
 _DETECTOR_CLASSES = [
     adsimdetector.SimDetector,
@@ -140,3 +143,39 @@ async def test_trigger_uses_num_images_and_process_plugin(
     assert shape_0 == expected_collections
     assert await proc.num_filter.get_value() == expected_exposures
     assert await num_signal.get_value() == expected_collections * expected_exposures
+
+
+@pytest.mark.parametrize(
+    "detector_cls, has_acquire_period",
+    [(adsimdetector.SimDetector, True), (adkinetix.KinetixDetector, False)],
+)
+@pytest.mark.parametrize(
+    "acquire_time, acquire_period",
+    [
+        (30.0, 0.0),  # long exposure with no period set
+        (30.0, 5.0),  # period shorter than the exposure
+        (0.1, 2.0),  # period longer than the exposure
+        (0.0, 0.0),  # nothing set on the driver
+    ],
+)
+async def test_preserved_state_timeout_covers_driver_exposure(
+    static_path_provider: StaticPathProvider,
+    detector_cls,
+    has_acquire_period: bool,
+    acquire_time: float,
+    acquire_period: float,
+):
+    det = await _make_detector(detector_cls, static_path_provider, None)
+    set_mock_value(det.driver.acquire_time, acquire_time)
+    set_mock_value(det.driver.acquire_period, acquire_period)
+
+    info = await det.logic.default_trigger_info()
+    await _trigger_with_preserved_state(det, expected_collections=1)
+
+    time_per_exposure = max(acquire_time, acquire_period if has_acquire_period else 0)
+    assert info.collection_timeout == pytest.approx(time_per_exposure + DEFAULT_TIMEOUT)
+    # Only a detector with an acquire period has it written back, and only when it
+    # is longer than the exposure time
+    writes_period = has_acquire_period and acquire_period > acquire_time > 0
+    expected_writes = [call.put(acquire_period)] if writes_period else []
+    assert_has_calls(det.driver.acquire_period, expected_writes)

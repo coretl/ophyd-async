@@ -9,6 +9,7 @@ from ._command import (
     soft_command,
 )
 from ._data_providers import (
+    DataProvider,
     StreamableDataProvider,
     StreamResourceDataProvider,
     StreamResourceInfo,
@@ -24,10 +25,12 @@ from ._derived_signal_backend import Transform, merge_gathered_dicts
 from ._detector import (
     DetectorAcquireLogic,
     DetectorDataLogic,
+    DetectorLogic,
     DetectorTrigger,
     DetectorTriggerLogic,
     StandardDetector,
     TriggerInfo,
+    UnboundedDataLogic,
 )
 from ._device import (
     Device,
@@ -49,7 +52,12 @@ from ._enums import (
     OnOff,
     YesNo,
 )
-from ._flyable import KICKED_OFF, FlyableLogic, FlyMotorInfo, StandardFlyable
+from ._flyable import (
+    KICKED_OFF,
+    FlyableLogic,
+    FlyMotorInfo,
+    StandardFlyable,
+)
 from ._log import config_ophyd_async_logging, logger
 from ._mock_signal_backend import MockSignalBackend
 from ._mock_signal_utils import (
@@ -97,10 +105,12 @@ from ._protocol import (
     Watcher,
 )
 from ._readable import (
+    ReadableContribution,
     ReadableEntry,
     ReadableFormats,
     StandardReadable,
     StandardReadableFormat,
+    get_readable_contributions,
     walk_config_signals,
 )
 from ._settings import Settings, SettingsProvider
@@ -281,13 +291,17 @@ __all__ = [
     "StandardReadable",
     "StandardReadableFormat",
     "ReadableEntry",
+    "ReadableContribution",
     "ReadableFormats",
+    "get_readable_contributions",
     # Detector
     "DetectorTrigger",
     "TriggerInfo",
     "DetectorTriggerLogic",
     "DetectorAcquireLogic",
     "DetectorDataLogic",
+    "UnboundedDataLogic",
+    "DetectorLogic",
     "StandardDetector",
     # Path
     "PathInfo",
@@ -301,6 +315,7 @@ __all__ = [
     "AutoMaxIncrementingPathProvider",
     "UUIDFilenameProvider",
     # Data Providers
+    "DataProvider",
     "StreamableDataProvider",
     "StreamResourceInfo",
     "StreamResourceDataProvider",
