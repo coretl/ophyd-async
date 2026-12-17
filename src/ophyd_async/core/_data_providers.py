@@ -45,18 +45,18 @@ class DataProvider(ABC):
 
     The two kinds, [](#StreamableDataProvider) and [](#PageableDataProvider),
     differ in how the data is published; what they share is here. A provider
-    counts its events from an origin: collection 0 of `collections_written`
+    counts its events from an origin: collection 0 of `collections_written_signal`
     unless `start_new_resources` says otherwise.
 
-    :param collections_written: counts the collections written so far, reset to
+    :param collections_written_signal: counts the collections written so far, reset to
         0 by the data logic before it returns the provider
     :param collections_per_event: how many collections make up one event
     """
 
     def __init__(
-        self, collections_written: SignalR[int], collections_per_event: int
+        self, collections_written_signal: SignalR[int], collections_per_event: int
     ) -> None:
-        self.collections_written = collections_written
+        self.collections_written_signal = collections_written_signal
         self.collections_per_event = collections_per_event
 
     @abstractmethod
@@ -118,7 +118,7 @@ class EventPageDataProvider(PageableDataProvider):
 
     :param data: datakey (already suffixed) to the array signal that backs it
     :param timestamps: the acquisition time of each collection
-    :param collections_written: counts the collections written so far
+    :param collections_written_signal: counts the collections written so far
     :param collections_per_event: how many collections make up one event
     :param refresh:
         awaited before each page's arrays are read, for a device that posts its
@@ -130,11 +130,11 @@ class EventPageDataProvider(PageableDataProvider):
         self,
         data: Mapping[str, SignalR[Array1D[Any]]],
         timestamps: SignalR[Array1D[np.float64]],
-        collections_written: SignalR[int],
+        collections_written_signal: SignalR[int],
         collections_per_event: int,
         refresh: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
-        super().__init__(collections_written, collections_per_event)
+        super().__init__(collections_written_signal, collections_per_event)
         self.data = dict(data)
         self.timestamps = timestamps
         self.refresh = refresh
@@ -225,7 +225,7 @@ class StreamResourceDataProvider(StreamableDataProvider):
     :param uri: the file that is being written
     :param resources: descriptions of each of the datasets that will appear in it
     :param mimetype: the mimetype of the file
-    :param collections_written: counts the collections written so far
+    :param collections_written_signal: counts the collections written so far
     :param collections_per_event: how many collections make up one event
     :param flush_signal: set before making stream docs, to flush the file
     """
@@ -235,11 +235,11 @@ class StreamResourceDataProvider(StreamableDataProvider):
         uri: str,
         resources: Sequence[StreamResourceInfo],
         mimetype: str,
-        collections_written: SignalR[int],
+        collections_written_signal: SignalR[int],
         collections_per_event: int,
         flush_signal: SignalW[bool] | None = None,
     ) -> None:
-        super().__init__(collections_written, collections_per_event)
+        super().__init__(collections_written_signal, collections_per_event)
         self.uri = uri
         self.resources = list(resources)
         self.mimetype = mimetype

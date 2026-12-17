@@ -86,7 +86,7 @@ class PandaHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             uri=f"{path_info.directory_uri}{path_info.filename}.h5",
             resources=resources,
             mimetype="application/x-hdf5",
-            collections_written=self.data_block.num_captured,
+            collections_written_signal=self.data_block.num_captured,
             collections_per_event=collections_per_event,
         )
 

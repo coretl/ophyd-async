@@ -96,7 +96,10 @@ async def _make_page_cancelled(slow: SlowToCancel, monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(data_providers_module, "_wait_for_length", wait_for_length)
     provider = EventPageDataProvider(
-        {"det-stats": data}, timestamps, soft_signal_rw(int), 1
+        {"det-stats": data},
+        timestamps,
+        collections_written_signal=soft_signal_rw(int),
+        collections_per_event=1,
     )
     page = asyncio.create_task(provider.make_page(1))
     await started.wait()
