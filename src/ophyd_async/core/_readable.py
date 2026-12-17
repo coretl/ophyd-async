@@ -3,9 +3,7 @@ import warnings
 from collections.abc import (
     Awaitable,
     Callable,
-    Collection,
     Generator,
-    Iterable,
     Iterator,
     Mapping,
     Sequence,
@@ -95,31 +93,38 @@ ReadableContribution = (
 )
 
 
-def _expand_containers(
-    entries: Iterable[ReadableEntry],
-) -> Iterator[ReadableContribution]:
-    """Yield each registered child, with a container replaced by its entries.
+def get_readable_contributions(device: Device) -> Iterator[ReadableContribution]:
+    """Yield each child that contributes to the verbs of a Device, and its format.
 
-    A container registered as `CHILD` that is itself readable or configurable is
-    yielded as it is, so its own verbs run.
+    For a `StandardReadable` this is each registered child, with a `DeviceVector` or
+    `DeviceMap` replaced by its entries, each with the container's format, unless it
+    is registered as `CHILD` and is readable or configurable itself. If the Device
+    is also a `DeviceVector` or `DeviceMap`, its own entries follow as `CHILD`. Any
+    other Device yields nothing.
     """
+    entries: list[ReadableEntry] = []
+    if isinstance(device, StandardReadable):
+        entries.extend(device.get_readable_formats())
+        if isinstance(device, DeviceVector | DeviceMap):
+            # Looked up now, so entries a connector adds at connect count
+            entries.extend((entry, Format.CHILD) for entry in device.values())
     for entry in entries:
         match entry:
             # pyright needs these two branches spelled out to infer ReadableContribution
-            case (device, Format.CHILD):
-                if isinstance(device, DeviceVector | DeviceMap) and not isinstance(
-                    device, AsyncReadable | AsyncConfigurable
+            case (child, Format.CHILD):
+                if isinstance(child, DeviceVector | DeviceMap) and not isinstance(
+                    child, AsyncReadable | AsyncConfigurable
                 ):
-                    for child in device.values():
-                        yield child, Format.CHILD
+                    for grandchild in child.values():
+                        yield grandchild, Format.CHILD
                 else:
-                    yield device, Format.CHILD
-            case (device, format):
-                if isinstance(device, DeviceVector | DeviceMap):
-                    for signal in device.values():
+                    yield child, Format.CHILD
+            case (child, format):
+                if isinstance(child, DeviceVector | DeviceMap):
+                    for signal in child.values():
                         yield signal, format
                 else:
-                    yield device, format
+                    yield child, format
 
 
 def _contributor_types(device: Device) -> set[type]:
@@ -143,17 +148,6 @@ def _contributor_types(device: Device) -> set[type]:
     if any(issubclass(t, DeviceVector | DeviceMap) for t in types):
         raise TypeError(f"{device} holds containers: register those instead")
     return types
-
-
-def _without_signals(
-    entries: Iterable[ReadableContribution], names: Collection[str]
-) -> list[ReadableContribution]:
-    """`entries` with the signals named in `names` left out."""
-    return [
-        entry
-        for entry in entries
-        if entry[1] is Format.CHILD or entry[0].name not in names
-    ]
 
 
 class _SealDefaultFormatsMeta(type(_StandardBase)):
@@ -353,8 +347,7 @@ class StandardReadable(
         """What the registered children contribute to `read()`."""
         coros = []
         suppressed = self._suppressed_datakeys()
-        entries = get_readable_contributions(self)
-        for entry in _without_signals(entries, suppressed):
+        for entry in get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncReadable):
@@ -369,7 +362,6 @@ class StandardReadable(
                 case (_, Format.CONFIG_SIGNAL):
                     pass
         readings = await merge_gathered_dicts(coros)
-        # Suppressed signals were left out, but not those read by a child
         return {k: v for k, v in readings.items() if k not in suppressed}
 
     def __on_hints(self) -> Iterator[Hints]:
@@ -668,24 +660,6 @@ class StandardReadable(
         )
         for device in devices:
             self.set_readable_format(device, format)
-
-
-def get_readable_contributions(device: Device) -> Iterator[ReadableContribution]:
-    """Yield each child that contributes to the verbs of a Device, and its format.
-
-    For a `StandardReadable` this is each registered child, with a `DeviceVector` or
-    `DeviceMap` replaced by its entries, each with the container's format, unless it
-    is registered as `CHILD` and is readable or configurable itself. If the Device
-    is also a `DeviceVector` or `DeviceMap`, its own entries follow as `CHILD`. Any
-    other Device yields nothing.
-    """
-    entries: list[ReadableEntry] = []
-    if isinstance(device, StandardReadable):
-        entries.extend(device.get_readable_formats())
-        if isinstance(device, DeviceVector | DeviceMap):
-            # Looked up now, so entries a connector adds at connect count
-            entries.extend((entry, Format.CHILD) for entry in device.values())
-    return _expand_containers(entries)
 
 
 def _config_signals(device: Device) -> Iterator[SignalR]:
