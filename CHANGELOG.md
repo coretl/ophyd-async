@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- `StandardDetector` is now a `StandardReadable`: register the signals it reads or reports as configuration with `set_readable_format()`. `add_config_signals()` is deprecated, and a detector with no hinted fields reports `hints` as `{}`.
+- `DetectorTriggerLogic.config_sigs()` is removed, and a subclass defining it raises `TypeError`: `get_deadtime()` is given every configuration signal of the detector, so register a signal it needs as `CONFIG_SIGNAL`.
+- The `prepare_single` data logic tier is removed, with `ReadableDataProvider`, `SignalDataProvider` and `adcore.PluginSignalDataLogic`: register a plugin scalar such as `NDStatsIO.total` as `HINTED_SIGNAL` instead.
+- The areaDetector driver and plugin classes declare their own read and configuration signals, so a plugin registered as a `CHILD` of an `AreaDetector` adds them to `read()` and `read_configuration()`.
+- `ADAcquireLogic` sets `WaitForPlugins` at `stage()`, from its new `wait_for_plugins` argument (default on), rather than `AreaDetector` hiding it.
+
+### Migrating detectors
+
+These names are removed with no deprecation period:
+
+- `adcore.PluginSignalDataLogic`: register the plugin signal on the detector. `ADAcquireLogic` already sets `WaitForPlugins`, which the data logic used to do.
+
+  ```python
+  # old
+  det.add_detector_logics(PluginSignalDataLogic(det.driver, det.stats.total))
+  # new
+  det.set_readable_format(det.stats.total, StandardReadableFormat.HINTED_UNCACHED_SIGNAL)
+  ```
+
+  For the old `hinted=False`, use `UNCACHED_SIGNAL`.
+- `SignalDataProvider` and `ReadableDataProvider`, with `DetectorDataLogic.prepare_single()`: a data logic that returned one from `prepare_single()` is deleted, and the signals it read are registered on the detector as above. `prepare_unbounded()` and `StreamableDataProvider` are unchanged.
+- `DetectorTriggerLogic.config_sigs()`: delete the method and register each signal it returned as configuration, on the detector or on the child that declares it. `get_deadtime()` still looks them up by signal.
+
+  ```python
+  # old
+  class MyTriggerLogic(DetectorTriggerLogic):
+      def config_sigs(self) -> set[SignalR]:
+          return {self.driver.model}
+
+  # new: declare it on the driver IO class...
+  model: A[SignalR[str], PvSuffix("Model_RBV"), StandardReadableFormat.CONFIG_SIGNAL]
+  # ...or register it on the detector
+  det.set_readable_format(det.driver.model, StandardReadableFormat.CONFIG_SIGNAL)
+  ```
+
+- `MotorPrepareCtx`, `PmacPrepareCtx` and `SimMotorPrepareCtx` are renamed `_MotorPrepareCtx`, `_PmacPrepareCtx` and `_SimMotorPrepareCtx`, as they are private to their logic and not public API. A subclass overriding `prepare_to_fly` or `fly` can leave `previous_ctx` and `ctx` unannotated to inherit their types.
+
 ### Added
 
 - A `DeviceVector` or `DeviceMap` subclass that is also a `StandardReadable`, such as `class Writers(DeviceVector[Writer], StandardReadable)`, contributes each of its entries as `CHILD` after its own registered children, including entries a connector adds at connect. `set_readable_format()` on one of its entries raises `ValueError`, and a signal format for the container raises `TypeError`.
@@ -58,7 +97,7 @@
 - A flyer, including `SimMotor`, must be staged before `prepare()`; a verb called out of order raises `TransitionError`. Wrap `bp.fly` in `bpp.stage_wrapper`.
 - Staging an already-staged Standard device raises `TransitionError`.
 - A `set()` ended by `stop()` or a new `set()` raises `StoppedError`.
-- Renamed `MotorFlyCtx` to `MotorPrepareCtx`, `PmacFlyCtx`/`PmacPrepareContext` to `PmacPrepareCtx`, and `SimMotorMoveLogic` to `SimMotorLogic`.
+- Renamed `SimMotorMoveLogic` to `SimMotorLogic`.
 - `Motor.unstage()` always writes `.STOP` and waits for `.DMOV`.
 
 ### Added
