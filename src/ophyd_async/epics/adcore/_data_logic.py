@@ -576,9 +576,9 @@ class TimeSeriesDataLogic(BoundedDataLogic[EventPageDataProvider]):
         return EventPageDataProvider(
             arrays,
             timestamp,
-            self.plugin.ts_current_point,
-            collections_per_event,
-            self._logic.post_arrays,
+            collections_written_signal=self.plugin.ts_current_point,
+            collections_per_event=collections_per_event,
+            refresh=self._logic.post_arrays,
         )
 
     async def ensure_stopped(self) -> None:

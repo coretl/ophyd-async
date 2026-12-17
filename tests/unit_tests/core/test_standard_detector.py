@@ -216,10 +216,10 @@ class MockPageableProvider(PageableDataProvider):
     def __init__(
         self,
         datakey_name: str,
-        collections_written: SignalR[int],
+        collections_written_signal: SignalR[int],
         collections_per_event: int,
     ):
-        super().__init__(collections_written, collections_per_event)
+        super().__init__(collections_written_signal, collections_per_event)
         self.datakey_name = datakey_name
         self.start_new_resources(0)
 
@@ -280,7 +280,9 @@ class BoundedOnlyDataLogic(BoundedDataLogic[MockPageableProvider]):
         # A real buffer clears its progress counter when armed
         await self.collections_written.set(0)
         provider = MockPageableProvider(
-            datakey_name, self.collections_written, collections_per_event
+            datakey_name,
+            collections_written_signal=self.collections_written,
+            collections_per_event=collections_per_event,
         )
         self.providers.append(provider)
         return provider

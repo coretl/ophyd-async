@@ -21,7 +21,10 @@ def make_provider(collections_per_event: int) -> EventPageDataProvider:
         Array1D[np.float64], np.array([100.0, 101.0, 102.0, 103.0, 104.0])
     )
     return EventPageDataProvider(
-        {"det-stats": data}, timestamps, soft_signal_rw(int), collections_per_event
+        {"det-stats": data},
+        timestamps,
+        collections_written_signal=soft_signal_rw(int),
+        collections_per_event=collections_per_event,
     )
 
 
@@ -83,7 +86,10 @@ def make_lagging_provider(
         set_times(times[:count])
 
     return EventPageDataProvider(
-        {"det-stats": data}, timestamps, soft_signal_rw(int), 1
+        {"det-stats": data},
+        timestamps,
+        collections_written_signal=soft_signal_rw(int),
+        collections_per_event=1,
     ), post
 
 
