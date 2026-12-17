@@ -470,7 +470,7 @@ def _made_for(ctx: DetectorCtx) -> tuple[str, int, float, float]:
 async def _unbounded_written(ctx: DetectorCtx) -> list[int]:
     """The collections each unbounded provider has written."""
     return await asyncio.gather(
-        *(p.collections_written.get_value() for p in ctx.unbounded_providers)
+        *(p.collections_written_signal.get_value() for p in ctx.unbounded_providers)
     )
 
 
@@ -491,13 +491,13 @@ def _carries_over(
 
 
 def _collections_offset(ctx: DetectorCtx) -> dict[SignalR[int], int]:
-    """The offset from each provider's `collections_written` to the scan count.
+    """The offset from each provider's `collections_written_signal` to the scan count.
 
-    Added to `collections_written` it gives the collections since `prepare()`,
+    Added to `collections_written_signal` it gives the collections since `prepare()`,
     as a provider counts from before `prepare()`.
     """
     return {
-        p.collections_written: -ctx.unbounded_start_collections
+        p.collections_written_signal: -ctx.unbounded_start_collections
         for p in ctx.unbounded_providers
     }
 

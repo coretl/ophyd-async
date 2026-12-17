@@ -59,7 +59,7 @@ class BlobDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             uri=f"{path_info.directory_uri}{path_info.filename}.h5",
             resources=[data_resource, sum_resource],
             mimetype="application/x-hdf5",
-            collections_written=self.pattern_generator.images_written,
+            collections_written_signal=self.pattern_generator.images_written,
             collections_per_event=collections_per_event,
         )
 

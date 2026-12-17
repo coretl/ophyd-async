@@ -173,7 +173,7 @@ class FakeData(UnboundedDataLogic[Any]):
                 )
             ],
             mimetype="application/x-hdf5",
-            collections_written=self.source.written,
+            collections_written_signal=self.source.written,
             collections_per_event=collections_per_event,
             owner=self,
         )

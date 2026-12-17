@@ -237,7 +237,7 @@ Its job is to manage the file writing and data streaming:
 - `get_hinted_fields()` returns the data keys that are interesting to plot
 - `ensure_stopped()` tells the detector to close the file
 
-The [](#StreamableDataProvider) returned from `start_provider()` is made for the scan's collections per event and given `collections_written`, a signal that tracks how many frames have been written. It contains:
+The [](#StreamableDataProvider) returned from `start_provider()` is made for the scan's collections per event and given `collections_written_signal`, a signal that tracks how many frames have been written. It contains:
 - `make_datakeys()` - creates DataKey descriptions for each dataset
 - `make_stream_docs()` - emits StreamResource and StreamDatum documents as frames are written
 

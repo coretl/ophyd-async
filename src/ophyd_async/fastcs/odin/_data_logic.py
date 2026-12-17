@@ -86,7 +86,7 @@ class OdinDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             uri=f"{path_info.directory_uri}{filename}_000001.h5",
             resources=[resource],
             mimetype="application/x-hdf5",
-            collections_written=self.odin.fp.frames_written,
+            collections_written_signal=self.odin.fp.frames_written,
             collections_per_event=collections_per_event,
         )
 

@@ -167,7 +167,7 @@ class StreamableOnlyDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             uri=f"file://localhost/{self.tmp_path.as_posix().lstrip('/')}/test.h5",
             resources=[resource],
             mimetype="application/x-hdf5",
-            collections_written=self.collections_written,
+            collections_written_signal=self.collections_written,
             collections_per_event=collections_per_event,
         )
 
@@ -191,7 +191,7 @@ async def test_stream_resource_data_provider_1d_single_collection_is_array():
             )
         ],
         mimetype="application/x-hdf5",
-        collections_written=soft_signal_rw(int),
+        collections_written_signal=soft_signal_rw(int),
         collections_per_event=1,
     )
 
