@@ -6,6 +6,7 @@ import pytest
 
 from ophyd_async.core import (
     DetectorTrigger,
+    EnableDisable,
     StaticPathProvider,
     TriggerInfo,
     callback_on_mock_put,
@@ -131,7 +132,7 @@ async def test_cont_acq_skips_dirty_frames(
     async with init_devices(mock=True):
         det = adcore.ContAcqDetector(
             "PREFIX:",
-            adcore.ADWriterFactory.hdf(static_path_provider),
+            adcore.ADDataFactory.hdf(static_path_provider),
             proc_suffix=proc_suffix,
             num_frames_to_skip=num_frames_to_skip,
         )
@@ -144,6 +145,12 @@ async def test_cont_acq_skips_dirty_frames(
     set_mock_value(writer.file_path_exists, True)
     set_mock_value(cb.capture, True)
     set_mock_value(cb.pre_count, 2)
+    if proc_suffix:
+        # The process plugin is the detector's, so it is switched on whatever it was
+        set_mock_value(
+            det.get_plugin("proc", adcore.NDProcessIO).enable_callbacks,
+            EnableDisable.DISABLE,
+        )
 
     async def set_pre_count(value: int) -> int:
         # ADCore refuses PreCount changes while capture is active.
@@ -212,6 +219,9 @@ async def test_cont_acq_skips_dirty_frames(
     await det.unstage()
     assert not await cb.capture.get_value()
     assert await det.driver.acquire.get_value()
+    if proc_suffix:
+        proc = det.get_plugin("proc", adcore.NDProcessIO)
+        assert await proc.enable_callbacks.get_value() is EnableDisable.ENABLE
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -305,7 +315,7 @@ async def cont_acq_hdf_detector(
 ) -> adcore.AreaDetector[adcore.ADBaseIO]:
     async with init_devices(mock=True):
         det = adcore.ContAcqDetector(
-            "PREFIX:", adcore.ADWriterFactory.hdf(static_path_provider)
+            "PREFIX:", adcore.ADDataFactory.hdf(static_path_provider)
         )
     set_mock_value(det.driver.image_mode, adcore.ADImageMode.CONTINUOUS)
     set_mock_value(det.driver.acquire_time, 0.8)
@@ -351,7 +361,7 @@ async def test_uc9_continuous_acquisition_step_then_fly_scan(
     await det.trigger()
     await det.trigger()
     assert await cb.post_count.get_value() == 2
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert [name for name, _ in docs] == [
         "stream_resource",
         "stream_datum",
@@ -366,8 +376,22 @@ async def test_uc9_continuous_acquisition_step_then_fly_scan(
     assert await cb.post_count.get_value() == 6
     await det.kickoff()
     await det.complete()
-    docs = [doc async for doc in det.collect_asset_docs()]
+    docs = [doc async for doc in det.collect_asset_docs()]  # pyright: ignore[reportAttributeAccessIssue]
     assert [d[1]["indices"] for d in docs if d[0] == "stream_datum"] == [
         {"start": 2, "stop": 5}
     ]
     await det.unstage()
+
+
+async def test_cont_acq_stage_switches_the_circular_buffer_on(
+    cont_acq_detector: adcore.AreaDetector[adcore.ADBaseIO],
+):
+    cb = cont_acq_detector.get_plugin("cb", adcore.NDCircularBuffIO)
+    set_mock_value(cb.enable_callbacks, EnableDisable.DISABLE)
+    await cont_acq_detector.stage()
+    assert await cb.enable_callbacks.get_value() is EnableDisable.ENABLE
+
+    await cont_acq_detector.prepare(TriggerInfo())
+    await cont_acq_detector.trigger()
+    await cont_acq_detector.prepare(TriggerInfo())
+    await cont_acq_detector.trigger()
