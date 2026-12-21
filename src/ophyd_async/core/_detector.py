@@ -8,7 +8,6 @@ from abc import ABC, abstractmethod
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
-    Collection,
     Iterator,
     Mapping,
     Sequence,
@@ -382,7 +381,8 @@ class BoundedDataLogic(DetectorDataLogic[DataProviderT]):
     For a finite buffer, like an areaDetector stats time series. It is started
     after the unbounded logics, so it can leave out datakeys they already make.
     At each step point after the first the detector stops it and starts a new
-    provider, so a buffer holding the last point's data is cleared.
+    provider, so a buffer holding the last point's data is cleared. That provider
+    must make the same datakeys as the first, which is not checked.
     """
 
     @abstractmethod
@@ -522,6 +522,8 @@ class DetectorCtx:
     unbounded_providers: tuple[DataProvider, ...] = ()
     #: The datakeys of every provider, the same at every prepare of the stage
     datakeys: dict[str, DataKey] = field(default_factory=dict)
+    #: The datakeys `unbounded_providers` make, which the bounded ones leave out
+    unbounded_datakeys: list[str] = field(default_factory=list)
     #: The collections every unbounded data logic had written at the end of
     #: prepare()
     unbounded_start_collections: int = 0
@@ -567,7 +569,10 @@ async def _stop_logics(logics: Sequence[DetectorDataLogic[Any]]) -> None:
 async def _start_unbounded(
     ctx: DetectorCtx, logics: Sequence[UnboundedDataLogic[Any]]
 ) -> None:
-    """Start `logics`, keeping those that return a provider in `ctx`."""
+    """Start `logics`, keeping those that return a provider in `ctx`.
+
+    Their datakeys are kept as `ctx.unbounded_datakeys`.
+    """
     providers = await _gather_or_cancel_all(
         [
             dl.start_provider(
@@ -580,6 +585,9 @@ async def _start_unbounded(
         ]
     )
     ctx.unbounded_logics, ctx.unbounded_providers = _only_started(logics, providers)
+    ctx.unbounded_datakeys = list(
+        await _datakeys(ctx.unbounded_logics, ctx.unbounded_providers)
+    )
 
 
 async def _start_bounded(
@@ -587,17 +595,14 @@ async def _start_bounded(
 ) -> None:
     """Start `logics`, keeping those that return a provider in `ctx`.
 
-    Their providers leave out the datakeys the unbounded providers make.
+    Their providers leave out `ctx.unbounded_datakeys`.
     """
-    existing_datakeys = list(
-        await _datakeys(ctx.unbounded_logics, ctx.unbounded_providers)
-    )
     number_of_collections = ctx.number_of_events * ctx.collections_per_event
     providers = await _gather_or_cancel_all(
         [
             dl.start_provider(
                 ctx.name,
-                existing_datakeys,
+                ctx.unbounded_datakeys,
                 number_of_collections,
                 ctx.collections_per_event,
                 ctx.collection_period,
@@ -607,17 +612,6 @@ async def _start_bounded(
         ]
     )
     ctx.bounded_logics, ctx.bounded_providers = _only_started(logics, providers)
-
-
-def _check_datakeys(ctx: DetectorCtx, before: Collection[str], when: str) -> None:
-    """Raise unless the serving providers make the datakeys `before`."""
-    if missing_or_extra := sorted(set(before) ^ ctx.datakeys.keys()):
-        raise RuntimeError(
-            f"The data logics made {sorted(ctx.datakeys)} at {when}, but "
-            f"{sorted(before)} before it, which differ in {missing_or_extra}: "
-            "a data logic that serves a stage must make the same datakeys for "
-            "all of it, so unstage() and stage() to change what it makes"
-        )
 
 
 DataLogicT = TypeVar("DataLogicT", bound=DetectorDataLogic[Any])
@@ -896,6 +890,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
             # Reuse the unbounded providers, restart the bounded ones
             ctx.unbounded_logics = previous_ctx.unbounded_logics
             ctx.unbounded_providers = previous_ctx.unbounded_providers
+            ctx.unbounded_datakeys = previous_ctx.unbounded_datakeys
             await _stop_logics(previous_ctx.bounded_logics)
             await _start_bounded(ctx, previous_ctx.bounded_logics)
         else:
@@ -908,7 +903,15 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         providers = ctx.unbounded_providers + ctx.bounded_providers
         ctx.datakeys = await _datakeys(logics, providers)
         if previous_ctx is not None:
-            _check_datakeys(ctx, previous_ctx.datakeys, "this prepare()")
+            before = previous_ctx.datakeys
+            if missing_or_extra := sorted(set(before) ^ ctx.datakeys.keys()):
+                raise RuntimeError(
+                    f"The data logics made {sorted(ctx.datakeys)} at this prepare(), "
+                    f"but {sorted(before)} before it, which differ in "
+                    f"{missing_or_extra}: a data logic that serves a stage must make "
+                    "the same datakeys for all of it, so unstage() and stage() to "
+                    "change what it makes"
+                )
         # TODO: delete this check if the run bundler learns to collect both from
         # one device (bluesky/bluesky#2111), with the prepare() override. See ADR 0026.
         # The bundler picks the collect verb from the static type, so a mix drops pages
@@ -952,8 +955,8 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         """Take one step point's exposures and wait for them to be written.
 
         At each point after the first the bounded providers are restarted, so a
-        buffer holding the last point's data is cleared, and raises if they now
-        make different datakeys. Unbounded providers keep counting.
+        buffer holding the last point's data is cleared. Unbounded providers
+        keep counting.
         """
         if ctx.number_of_events != 1:
             raise ValueError(
@@ -970,12 +973,6 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         if ctx.triggers:
             await _stop_logics(ctx.bounded_logics)
             await _start_bounded(ctx, ctx.bounded_logics)
-            before = ctx.datakeys
-            ctx.datakeys = await _datakeys(
-                ctx.unbounded_logics + ctx.bounded_logics,
-                ctx.unbounded_providers + ctx.bounded_providers,
-            )
-            _check_datakeys(ctx, before, f"step point {ctx.triggers + 1}")
         ctx.triggers += 1
         ctx.readings = None
         async with self._acquiring(ctx):

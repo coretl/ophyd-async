@@ -1146,8 +1146,9 @@ async def test_a_bounded_logic_publishes_only_the_keys_unbounded_do_not_make():
 @pytest.mark.parametrize(
     "bounded, again",
     [
-        # A bounded logic is restarted at the next step point
-        (True, lambda det: det.trigger()),
+        # A bounded logic is restarted at every prepare(), and at each step point
+        # after the first, which does not check
+        (True, lambda det: det.prepare(TriggerInfo())),
         # An unbounded one at a prepare() for a different scan
         (False, lambda det: det.prepare(TriggerInfo(collections_per_event=2))),
     ],

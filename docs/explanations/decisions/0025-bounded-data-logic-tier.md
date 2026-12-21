@@ -103,8 +103,11 @@ instead.
 
 The first `prepare()` of a stage decides which logics serve it. A logic asked later would
 count from 0 while a carried-over provider counts on. So a bounded logic that served the
-first point must make the same datakeys at every later start, and the detector raises if
-it does not.
+first point must make the same datakeys at every later start. The detector raises at a
+`prepare()` if it does not. It does not check at a step point: nothing that decides the
+datakeys changes within a stage, as the plugins read their switches at `stage()`
+([ADR 0028](0028-areadetector-statistic-names.md)), so a check there would only cost
+each point a round of `make_datakeys()`.
 
 ### Progress counts from where each provider started
 
