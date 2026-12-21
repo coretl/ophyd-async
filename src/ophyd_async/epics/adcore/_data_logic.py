@@ -1,7 +1,7 @@
 import asyncio
 import math
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
 from xml.etree import ElementTree as ET
@@ -12,7 +12,6 @@ from ophyd_async.core import (
     DEFAULT_TIMEOUT,
     Array1D,
     BoundedDataLogic,
-    Device,
     EnableDisable,
     EventPageDataProvider,
     PathInfo,
@@ -24,6 +23,7 @@ from ophyd_async.core import (
     merge_gathered_dicts,
     set_and_wait_for_value,
     wait_for_value,
+    walk_devices,
 )
 from ophyd_async.epics.core import stop_busy_record
 
@@ -121,10 +121,12 @@ async def get_ndattribute_dtype_source(
             _write_ndattribute_dtype_source(source) for source in sources
         ),
     )
-    return {
-        **{name: (f"{datakey_name}-{name}", *found) for name, found in parsed.items()},
-        **{name: (name, *found) for name, found in written.items()},
-    }
+    found: dict[str, tuple[str, str, str]] = {}
+    for name, (dtype, source) in parsed.items():
+        found[name] = (f"{datakey_name}-{name}", dtype, source)
+    for name, (dtype, source) in written.items():
+        found[name] = (name, dtype, source)
+    return found
 
 
 def _check_in_plugins(
@@ -135,20 +137,15 @@ def _check_in_plugins(
     :param used: the plugins a data logic takes by reference
     :param plugins: the detector's plugins, whose children also count
     """
-    in_plugins = list(_device_tree(plugins))
+    in_plugins = list(plugins)
+    for parent in plugins:
+        in_plugins.extend(walk_devices(parent, match=NDPluginBaseIO).values())
     for plugin in used:
         if not any(plugin is device for device in in_plugins):
             raise ValueError(
                 f"{plugin.name or type(plugin).__name__} is not in the detector's "
                 "plugins: add it to `plugins=`"
             )
-
-
-def _device_tree(devices: Iterable[Device]) -> Iterator[Device]:
-    """The devices, and the children of each, down the Device tree."""
-    for device in devices:
-        yield device
-        yield from _device_tree(child for _, child in device.children())
 
 
 async def _write_ndattribute_dtype_source(
