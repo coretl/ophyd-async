@@ -1,17 +1,20 @@
 import asyncio
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated as A
-from typing import TypeVar
+from typing import TypeVar, get_args
 
 import numpy as np
+from event_model import DataKey
 
 from ophyd_async.core import (
     Array1D,
     DeviceVector,
     EnableDisable,
+    ReadFormat,
+    SignalFormat,
     SignalR,
     SignalRW,
     SignalW,
@@ -22,6 +25,7 @@ from ophyd_async.core import (
     TriggerableCommand,
     gather_dict,
     non_zero,
+    walk_readable_formats,
 )
 from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.epics.core import EpicsDevice, EpicsOptions, PvSuffix
@@ -176,12 +180,15 @@ class NDParam:
     :param param: the asyn parameter, the source of an NDAttribute
     :param addr: the asyn address of the parameter
     :param ts_signal: the value for each frame of the plugin's time series, if any
+    :param switch: the plugin's switch that computes it, `None` if it is computed
+        whenever the plugin is enabled
     """
 
     signal: SignalR[float]
     param: str
     addr: int = 0
     ts_signal: SignalR[Array1D[np.float64]] | None = None
+    switch: SignalR[bool] | None = None
 
 
 class NDPluginBaseIO(NDArrayBaseIO):
@@ -196,18 +203,81 @@ class NDPluginBaseIO(NDArrayBaseIO):
     nd_array_address: A[SignalRW[int], PvSuffix.rbv("NDArrayAddress")]
     queue_size: A[SignalRW[int], PvSuffix.rbv("QueueSize")]
 
-    async def get_enabled_params(self) -> Sequence[NDParam] | None:
-        """The params this plugin's switches have on, when it is enabled.
 
-        `None`, as here, means its switches gate none of its read signals.
-        Otherwise `AreaDetector`'s suppress logic hides the read signals not among
-        them, and `published_params` keeps those with a read format. Only a plugin
-        whose switches no logic writes may gate its read signals.
+async def plugin_is_enabled(plugin: NDPluginBaseIO) -> bool:
+    """Whether a plugin is switched on, so is receiving NDArrays.
+
+    The nearest thing to "is this plugin in the chain": a plugin with callbacks
+    disabled certainly is not, though an enabled one may still have its
+    `nd_array_port` pointed somewhere else.
+    """
+    return await plugin.enable_callbacks.get_value() is EnableDisable.ENABLE
+
+
+class NDReadablePluginIO(StandardReadable, NDPluginBaseIO):
+    """A plugin that is read, as switched at `stage()`.
+
+    `stage()` reads `enable_callbacks` and the switches of the params, and until
+    `unstage()` the plugin leaves out of `read()`, `describe()`, `hints` and its
+    configuration every signal if it is disabled, else the signals of the params
+    whose switch is off.
+    """
+
+    _switched_off: tuple[SignalR, ...] = ()
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._stage_funcs += (self.__on_stage,)
+        self._unstage_funcs += (self.__on_unstage,)
+        self._suppressed_datakeys_funcs += (self.__on_suppressed_datakeys,)
+
+    async def __on_stage(self) -> None:
+        # All the signals if disabled, else those of the params switched off
+        params = self.get_nd_params()
+        switches = {param.switch for param in params if param.switch is not None}
+        enabled, switch_values = await asyncio.gather(
+            plugin_is_enabled(self),
+            gather_dict({switch: switch.get_value() for switch in switches}),
+        )
+        if enabled:
+            self._switched_off = tuple(
+                param.signal
+                for param in params
+                if param.switch is not None and not switch_values[param.switch]
+            )
+        else:
+            self._switched_off = tuple(
+                walk_readable_formats(self, get_args(SignalFormat))
+            )
+
+    async def __on_unstage(self) -> None:
+        self._switched_off = ()
+
+    def __on_suppressed_datakeys(self) -> Mapping[str, DataKey | None]:
+        # By name at each call, as stage() may rename the signals
+        return {signal.name: None for signal in self._switched_off}
+
+    def get_nd_params(self) -> Sequence[NDParam]:
+        """Every scalar this plugin can compute, each with the switch that computes it.
+
+        These are stamped as NDAttributes in the HDF file. A readable signal is
+        only hidden when its switch is off if it is the `signal` of one of these.
+        Empty, as here, for a plugin that computes none.
         """
-        return None
+        return ()
+
+    def get_published_nd_params(self) -> list[NDParam]:
+        """The params whose signal is read, as switched at `stage()`.
+
+        These are what `ADHDFDataLogic` writes as NDAttributes and
+        `TimeSeriesDataLogic` publishes.
+        """
+        in_read = set(walk_readable_formats(self, get_args(ReadFormat)))
+        read = in_read - set(self._switched_off)
+        return [param for param in self.get_nd_params() if param.signal in read]
 
 
-class NDROIIO(StandardReadable, NDPluginBaseIO):
+class NDROIIO(NDReadablePluginIO):
     """Plugin for taking a region of an NDArray.
 
     This mirrors the interface provided by ADCore/db/NDROI.template.
@@ -245,7 +315,7 @@ class NDStatsTSAcquireMode(StrictEnum):
     CIRCULAR_BUFFER = "Circ. buffer"
 
 
-class NDStatsIO(StandardReadable, NDPluginBaseIO):
+class NDStatsIO(NDReadablePluginIO):
     """Plugin for computing statistics from an image or ROI within an image.
 
     This mirrors the interface provided by ADCore/db/NDStats.template.
@@ -338,39 +408,35 @@ class NDStatsIO(StandardReadable, NDPluginBaseIO):
     hist_min: A[SignalRW[float], PvSuffix.rbv("HistMin"), Format.CONFIG_SIGNAL]
     hist_max: A[SignalRW[float], PvSuffix.rbv("HistMax"), Format.CONFIG_SIGNAL]
 
-    async def get_enabled_params(self) -> Sequence[NDParam]:
-        """The statistics of the groups computed."""
-        basic, centroid = await asyncio.gather(
-            self.compute_statistics.get_value(),
-            self.compute_centroid.get_value(),
-        )
-        computed: list[NDParam] = []
-        if basic:
-            computed += [
-                NDParam(self.min_value, "MIN_VALUE", ts_signal=self.ts_min_value),
-                NDParam(self.min_x, "MIN_X", ts_signal=self.ts_min_x),
-                NDParam(self.min_y, "MIN_Y", ts_signal=self.ts_min_y),
-                NDParam(self.max_value, "MAX_VALUE", ts_signal=self.ts_max_value),
-                NDParam(self.max_x, "MAX_X", ts_signal=self.ts_max_x),
-                NDParam(self.max_y, "MAX_Y", ts_signal=self.ts_max_y),
-                NDParam(self.mean_value, "MEAN_VALUE", ts_signal=self.ts_mean_value),
-                NDParam(self.sigma, "SIGMA_VALUE", ts_signal=self.ts_sigma),
-                NDParam(self.total, "TOTAL", ts_signal=self.ts_total),
-                NDParam(self.net, "NET", ts_signal=self.ts_net),
-            ]
-        if centroid:
-            computed += [
-                NDParam(
-                    self.centroid_x, "CENTROIDX_VALUE", ts_signal=self.ts_centroid_x
-                ),
-                NDParam(
-                    self.centroid_y, "CENTROIDY_VALUE", ts_signal=self.ts_centroid_y
-                ),
-                NDParam(self.sigma_x, "SIGMAX_VALUE", ts_signal=self.ts_sigma_x),
-                NDParam(self.sigma_y, "SIGMAY_VALUE", ts_signal=self.ts_sigma_y),
-                NDParam(self.sigma_xy, "SIGMAXY_VALUE", ts_signal=self.ts_sigma_xy),
-            ]
-        return computed
+    def get_nd_params(self) -> Sequence[NDParam]:
+        """The statistics, switched by `compute_statistics` or `compute_centroid`."""
+
+        def stat(
+            switch: SignalR[bool],
+            signal: SignalR[float],
+            param: str,
+            ts_signal: SignalR[Array1D[np.float64]],
+        ) -> NDParam:
+            return NDParam(signal, param, ts_signal=ts_signal, switch=switch)
+
+        basic, centroid = self.compute_statistics, self.compute_centroid
+        return [
+            stat(basic, self.min_value, "MIN_VALUE", self.ts_min_value),
+            stat(basic, self.min_x, "MIN_X", self.ts_min_x),
+            stat(basic, self.min_y, "MIN_Y", self.ts_min_y),
+            stat(basic, self.max_value, "MAX_VALUE", self.ts_max_value),
+            stat(basic, self.max_x, "MAX_X", self.ts_max_x),
+            stat(basic, self.max_y, "MAX_Y", self.ts_max_y),
+            stat(basic, self.mean_value, "MEAN_VALUE", self.ts_mean_value),
+            stat(basic, self.sigma, "SIGMA_VALUE", self.ts_sigma),
+            stat(basic, self.total, "TOTAL", self.ts_total),
+            stat(basic, self.net, "NET", self.ts_net),
+            stat(centroid, self.centroid_x, "CENTROIDX_VALUE", self.ts_centroid_x),
+            stat(centroid, self.centroid_y, "CENTROIDY_VALUE", self.ts_centroid_y),
+            stat(centroid, self.sigma_x, "SIGMAX_VALUE", self.ts_sigma_x),
+            stat(centroid, self.sigma_y, "SIGMAY_VALUE", self.ts_sigma_y),
+            stat(centroid, self.sigma_xy, "SIGMAXY_VALUE", self.ts_sigma_xy),
+        ]
 
 
 class NDROIStatNIO(StandardReadable, EpicsDevice):
@@ -423,7 +489,7 @@ class NDROIStatTSControl(StrictEnum):
     ERASE = "Erase"
 
 
-class NDROIStatIO(StandardReadable, NDPluginBaseIO):
+class NDROIStatIO(NDReadablePluginIO):
     """Plugin for calculating basic statistics for multiple ROIs.
 
     Each ROI is implemented as an instance of NDROIStatNIO,
@@ -479,32 +545,33 @@ class NDROIStatIO(StandardReadable, NDPluginBaseIO):
                     child_name_separator=self._child_name_separator,
                 )
 
-    async def get_enabled_params(self) -> Sequence[NDParam]:
-        """The params of each used channel."""
-        uses = await gather_dict(
-            {number: c.use.get_value() for number, c in self.channels.items()}
-        )
-        used = [number for number, use in uses.items() if use]
+    def get_nd_params(self) -> Sequence[NDParam]:
+        """The statistics of each channel, switched by its `use`."""
         return [
             param
-            for number in used
-            for param in self._channel_params(number, self.channels[number])
+            for number, channel in self.channels.items()
+            for param in self._channel_params(number, channel)
         ]
 
     def _channel_params(self, number: int, channel: NDROIStatNIO) -> list[NDParam]:
         """The params of a channel, at its asyn address."""
         addr = number - 1
+
+        def stat(
+            signal: SignalR[float],
+            param: str,
+            ts_signal: SignalR[Array1D[np.float64]],
+        ) -> NDParam:
+            return NDParam(
+                signal, param, addr=addr, ts_signal=ts_signal, switch=channel.use
+            )
+
         return [
-            NDParam(channel.min_value, "ROISTAT_MIN_VALUE", addr, channel.ts_min_value),
-            NDParam(channel.max_value, "ROISTAT_MAX_VALUE", addr, channel.ts_max_value),
-            NDParam(
-                channel.mean_value,
-                "ROISTAT_MEAN_VALUE",
-                addr,
-                channel.ts_mean_value,
-            ),
-            NDParam(channel.total, "ROISTAT_TOTAL", addr, channel.ts_total),
-            NDParam(channel.net, "ROISTAT_NET", addr, channel.ts_net),
+            stat(channel.min_value, "ROISTAT_MIN_VALUE", channel.ts_min_value),
+            stat(channel.max_value, "ROISTAT_MAX_VALUE", channel.ts_max_value),
+            stat(channel.mean_value, "ROISTAT_MEAN_VALUE", channel.ts_mean_value),
+            stat(channel.total, "ROISTAT_TOTAL", channel.ts_total),
+            stat(channel.net, "ROISTAT_NET", channel.ts_net),
         ]
 
 
@@ -741,6 +808,7 @@ class NDFileHDF5IO(NDPluginFileIO):
     num_frames_flush: A[SignalRW[int], PvSuffix.rbv("NumFramesFlush")]
     xml_file_name: A[SignalRW[str], PvSuffix.rbv("XMLFileName")]
     num_frames_chunks: A[SignalRW[int], PvSuffix.rbv("NumFramesChunks")]
+    nd_attribute_chunk: A[SignalRW[int], PvSuffix.rbv("NDAttributeChunk")]
     chunk_size_auto: A[SignalRW[bool], PvSuffix.rbv("ChunkSizeAuto")]
 
     # Compression options

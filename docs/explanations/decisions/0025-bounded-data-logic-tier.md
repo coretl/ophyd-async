@@ -74,13 +74,9 @@ A `livetime` of 0 means "whatever is set on the detector". If
 hardware holds them. This is opt-in for the same reason as the implicit prepare in
 `trigger()`: it reads hardware state.
 
-### The HDF writer sizes a chunk to one flush period, up to 4 MiB
+### The HDF writer sizes a chunk from the flush period
 
-A chunk holds the frames written in one flush period, so a slow detector writes small
-chunks and a fast detector with small frames, such as an Xspress3 MCA, packs many. The
-4 MiB cap keeps a fast detector with large frames near what a filesystem reads well.
-4 MiB is a first guess for GPFS, left open for reviewers. If the period or the flush
-period is 0, the writer keeps the chunk size set on the IOC.
+See [ADR 0027](0027-flushing-makes-collected-data-readable.md).
 
 ### Unbounded providers carry over, bounded providers are started again
 
@@ -107,8 +103,11 @@ instead.
 
 The first `prepare()` of a stage decides which logics serve it. A logic asked later would
 count from 0 while a carried-over provider counts on. So a bounded logic that served the
-first point must make the same datakeys at every later start, and the detector raises if
-it does not.
+first point must make the same datakeys at every later start. The detector raises at a
+`prepare()` if it does not. It does not check at a step point: nothing that decides the
+datakeys changes within a stage, as the plugins read their switches at `stage()`
+([ADR 0028](0028-areadetector-statistic-names.md)), so a check there would only cost
+each point a round of `make_datakeys()`.
 
 ### Progress counts from where each provider started
 
@@ -136,7 +135,7 @@ between runs is documented, not enforced.
 
 - Out-of-tree data logics must be rewritten onto `start_provider`. There is no shim.
 - When a plan leaves `livetime` at 0, the HDF chunk is sized from the deadtime alone, or
-  from the IOC's chunk size if the deadtime is 0 too. A trigger logic that implements
+  is 1 frame if the deadtime is 0 too. A trigger logic that implements
   `default_trigger_info()` avoids this when `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES`.
 - A detector that cannot write files can now be written, which is what #1248 and #888
   ask for.

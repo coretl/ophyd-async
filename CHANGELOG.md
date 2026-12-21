@@ -17,14 +17,19 @@
 - `StandardDetector.events_to_kickoff` is removed: `kickoff()` requests the whole prepared scan, and a second `kickoff()` needs a new `prepare()` (see ADR 0026).
 - `kickoff()` during or after a `StandardDetector.trigger()` raises `TransitionError`. After a failed `trigger()`, `unstage()` and `stage()` the detector before using it again.
 - `TriggerInfo.number_of_events` must be positive.
+- `TriggerInfo.collection_timeout` defaults to `None`, meaning one collection period plus `DEFAULT_TIMEOUT`, worked out at `prepare()`: code that read the computed default from a `TriggerInfo` gets `None`.
 - `adcore.ADWriterFactory` is renamed `ADDataFactory`, and the old name is deprecated. It is built with keywords only, `build` replacing `writer_cls`, `writer_suffix` and `writer_name`. Its factories take `always_enable`, default `False`: a plugin whose `EnableCallbacks` is off at the first `prepare()` sits out until the next `stage()`. Pass `always_enable=True` to keep the HDF writer always on.
 - `setup_ndstats_sum` is removed: list the stats plugin in `ADDataFactory.hdf(ndattribute_sources=)` instead. Each `NDStatsIO` statistic is named after its scalar signal wherever it appears, so `det-sum` is now `det-stats-total`.
 - The datakey of an NDAttribute from the user's XML is its name prefixed by the image's datakey, so `sample-temp` stamped with the `det` image is now `det-sample-temp`. The HDF dataset keeps the attribute's name.
 - `AreaDetector` registers every plugin as a `CHILD` readable, so their read, configuration and hinted signals appear in the detector's `read()`, `read_configuration()` and `hints`. Opt a plugin out with `set_readable_format(plugin, None)`.
-- `AreaDetector` leaves out of `read()`, `describe()` and `hints` the signals of a plugin or statistic switched off at the first `prepare()` after `stage()`, and a later `prepare()` raises if those switches have changed.
+- `NDStatsIO`, `NDROIStatIO` and `NDROIIO` read their switches at `stage()` and, until `unstage()`, leave out of `read()`, `describe()`, `hints`, `read_configuration()` and `describe_configuration()` the signals of the statistics they do not compute, all of them while disabled.
 - `NDROIStatIO.stage()` names each channel `<plugin name>-<Name PV>`, which changes the datakey of every ROI stat signal. Unused channels are left out of `read()`, `describe()` and `hints`.
 - `adcore.prepare_filter` sets `enable_filter` to False for a single exposure.
 - A flyer cannot be prepared again until its fly (or a detector's `trigger()`) has completed.
+- `adcore.ADHDFDataLogic` sets `NumFramesChunks`, `NumFramesFlush` and `NDAttributeChunk`, with 1 frame per chunk by default (see ADR 0027): an IOC with tuned values keeps them only with `calculate_chunking=False`.
+- A detector with an NDCodec plugin upstream of its HDF writer must pass `calculate_chunking=False` to `ADHDFDataLogic`, and set the IOC to 1 frame per chunk.
+- `PandaHDFDataLogic` writes 0.1 s instead of 0 to `DATA:FLUSH_PERIOD` when `TriggerInfo.flush_period` is 0.
+- `walk_config_signals()` is removed: use `walk_readable_formats(device, [StandardReadableFormat.CONFIG_SIGNAL])`, whose keys are Devices (for dotted paths, filter `walk_devices()` by them). The `only_config` settings plans now cover only the readable tree, so a `StandardReadable` that is not registered with its parent contributes no configuration signals.
 
 ### Migrating detectors
 
@@ -59,18 +64,25 @@ These names are removed with no deprecation period:
 
 ### Added
 
+- `ReadFormat` and `SignalFormat` name the `StandardReadableFormat`s that put a signal in `read()`, and that register a signal rather than a `CHILD` Device, as `Literal`s for type hints.
 - A `DeviceVector` or `DeviceMap` subclass that is also a `StandardReadable`, such as `class Writers(DeviceVector[Writer], StandardReadable)`, contributes each of its entries as `CHILD` after its own registered children, including entries a connector adds at connect. `set_readable_format()` on one of its entries raises `ValueError`, and a signal format for the container raises `TypeError`.
+- `walk_readable_formats(device, match, recurse_on_match)` returns the Devices below a Device in its readable tree whose format is in `match`, with their formats, following `CHILD` entries. With `recurse_on_match=False` it does not look below a matching `CHILD`, so `match=[StandardReadableFormat.CHILD]` finds the nearest readable children.
 - `get_readable_contributions(device)` yields what the verbs of a `StandardReadable` read, as `ReadableContribution`s: each registered child, with a `DeviceVector` or `DeviceMap` child replaced by its entries, then a readable container's own entries as `CHILD`.
 - `BoundedDataLogic`, `UnboundedDataLogic`, `DetectorLogic`, `DataProvider`, `PageableDataProvider` and `EventPageDataProvider` in `ophyd_async.core`. A detector whose providers make event pages publishes them from `collect_pages()`.
 - `TriggerInfo.flush_period`, the seconds between flushes of the data being written. `ADHDFDataLogic` sizes its HDF chunks from it (#1309).
 - A `StandardDetector` with no data logic can be kicked off.
-- `DetectorSuppressLogic`, set as `DetectorLogic.suppress`, names the readables a detector's data hides.
 - `adcore.TimeSeriesDataLogic` and `ADDataFactory.time_series(plugin)` publish the time series of an `NDPluginStats` or `NDPluginROIStat` as event pages, for an areaDetector that writes no file.
-- `NDParam`, `NDPluginBaseIO.get_enabled_params()`, `NDStatsIO.ts_plugin`, `NDROIStatTSControl`, the `ts_*` time series signals of `NDStatsIO` and `NDROIStatNIO`, and `NDROIStatNIO.net`.
+- `NDParam`, `NDStatsIO.ts_plugin`, `NDROIStatTSControl`, the `ts_*` time series signals of `NDStatsIO` and `NDROIStatNIO`, and `NDROIStatNIO.net`.
+- `adcore.NDReadablePluginIO`, the base of `NDROIIO`, `NDStatsIO` and `NDROIStatIO`, which hides at `stage()` what its switches have off. It has `get_nd_params()` and `get_published_nd_params()`.
 - `DetectorTrigger.EXTERNAL_START`, where one external trigger starts all the exposures, for a trigger logic that implements `prepare_start()`, as `EigerTriggerLogic` does.
+
+### Deprecated
+
+- `TriggerInfo.exposure_timeout`: it has no effect, use `collection_timeout`.
 
 ### Fixed
 
+- With `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES` and a `livetime` of 0, the default `collection_timeout` allows for the exposure set on the hardware, instead of giving up after `DEFAULT_TIMEOUT`.
 - A `DeviceVector` or `DeviceMap` subclass can add children before calling `super().__init__()`.
 - A connector finds the entry type of a `DeviceVector` or `DeviceMap` subclass whose base is a generic subclass, such as `class Lasers(MyVector[Laser])`.
 - `unstage()` now cancels a running `StandardDetector.trigger()`, and closes an acquisition that an externally triggered `prepare()` armed and nothing ran.

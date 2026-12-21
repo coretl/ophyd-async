@@ -1,5 +1,5 @@
 import asyncio
-import dataclasses
+import copy
 import re
 from collections.abc import Sequence
 from unittest.mock import ANY
@@ -16,7 +16,6 @@ from ophyd_async.core import (
     DataProvider,
     DetectorAcquireLogic,
     DetectorLogic,
-    DetectorSuppressLogic,
     DetectorTrigger,
     DetectorTriggerLogic,
     PageableDataProvider,
@@ -296,6 +295,36 @@ class BoundedOnlyDataLogic(BoundedDataLogic[MockPageableProvider]):
 
     def get_hinted_fields(self, name: str) -> Sequence[str]:
         return [name + self.datakey_suffix]
+
+
+async def test_stream_resource_data_provider_flushes_only_to_publish_new_collections():
+    written = soft_signal_rw(int)
+    flushed = soft_signal_rw(bool)
+    provider = StreamResourceDataProvider(
+        uri="file://localhost/tmp/test.h5",
+        resources=[
+            StreamResourceInfo(
+                data_key="det",
+                shape=(3,),
+                chunk_shape=(1, 3),
+                dtype_numpy="<f8",
+                parameters={"dataset": "/data"},
+            )
+        ],
+        mimetype="application/x-hdf5",
+        collections_written_signal=written,
+        collections_per_event=2,
+        flush_signal=flushed,
+    )
+
+    assert [doc async for doc in provider.make_stream_docs(0)] == []
+    assert await flushed.get_value() is False
+    assert len([doc async for doc in provider.make_stream_docs(1)]) == 2
+    assert await flushed.get_value() is True
+    await flushed.set(False)
+    # Nothing new since the last publish
+    assert [doc async for doc in provider.make_stream_docs(1)] == []
+    assert await flushed.get_value() is False
 
 
 # Parameterized Tests for Logic Combinations
@@ -714,7 +743,7 @@ async def test_collect_asset_docs_uses_trigger_observed_event(
         "det"
     )
     await det.stage()
-    await det.prepare(TriggerInfo(collections_per_event=5, exposure_timeout=0.1))
+    await det.prepare(TriggerInfo(collections_per_event=5))
 
     status = det.trigger()
     await wait_for_pending_wakeups()
@@ -730,14 +759,46 @@ async def test_collect_asset_docs_uses_trigger_observed_event(
     assert stream_datum[1]["indices"] == {"start": 0, "stop": 1}
 
 
-async def test_trigger_times_out_on_collection_timeout(tmp_path):
+class _LongExposureTriggerLogic(JustInternalTriggerLogic):
+    async def default_trigger_info(self) -> TriggerInfo:
+        return TriggerInfo(livetime=30.0)
+
+
+async def test_trigger_times_out_on_collection_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    # An explicit timeout wins over a long exposure read back from the hardware
+    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     det = DetectorLogic(
-        trigger=JustInternalTriggerLogic(), data=[StreamableOnlyDataLogic(tmp_path)]
+        trigger=_LongExposureTriggerLogic(),
+        data=[StreamableOnlyDataLogic(tmp_path)],
     ).with_device("det")
     await det.stage()
-    await det.prepare(TriggerInfo(exposure_timeout=100, collection_timeout=0.1))
+    await det.prepare(TriggerInfo(collection_timeout=0.1))
     with pytest.raises(TimeoutError):
         await det.trigger()
+
+
+async def test_collection_timeout_allows_for_hardware_livetime(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
+    # Shrink the default so a timeout ignoring the hardware would expire here
+    monkeypatch.setattr("ophyd_async.core._detector.DEFAULT_TIMEOUT", 0.05)
+    dl = StreamableOnlyDataLogic(tmp_path)
+    det = DetectorLogic(trigger=_LongExposureTriggerLogic(), data=[dl]).with_device(
+        "det"
+    )
+    await det.stage()
+    await det.prepare(TriggerInfo())
+
+    status = det.trigger()
+    await asyncio.sleep(0.1)
+    assert not status.done
+
+    await dl.collections_written.set(1)
+    await wait_for_pending_wakeups()
+    assert status.done
 
 
 async def test_one_kickoff_per_prepare(tmp_path):
@@ -991,21 +1052,21 @@ async def test_detector_logic_takes_keywords_only():
         DetectorLogic(JustInternalTriggerLogic())  # type: ignore[misc]
 
 
-async def test_replaced_detector_logic_does_not_share_prepared_data(tmp_path):
-    """A copy made with dataclasses.replace has its own prepared state."""
+async def test_copied_detector_logic_does_not_share_prepared_data(tmp_path):
+    """A copy made with copy.copy has its own prepared state."""
     logic = DetectorLogic(
         trigger=JustInternalTriggerLogic(), data=[StreamableOnlyDataLogic(tmp_path)]
     )
     det = logic.with_device("det")
-    copy = dataclasses.replace(logic).with_device("copy")
+    copied = copy.copy(logic).with_device("copy")
     await det.stage()
-    await copy.stage()
+    await copied.stage()
 
     await det.prepare(TriggerInfo())
 
     assert list(await det.describe()) == ["det"]
     with pytest.raises(TransitionError, match="describe needs a successful prepare"):
-        await copy.describe()
+        await copied.describe()
 
 
 @pytest.mark.parametrize("initial_shutter_closed", [True, False])
@@ -1565,52 +1626,6 @@ async def test_suppressed_bounded_logic_sits_the_scan_out(tmp_path):
     assert det.hints == {"fields": ["det"]}
 
 
-class SetSuppressLogic(DetectorSuppressLogic):
-    def __init__(self, hidden: set[str]) -> None:
-        self.hidden = hidden
-
-    async def hidden_datakeys(self) -> set[str]:
-        return set(self.hidden)
-
-
-async def test_suppress_logic_hides_readables_until_unstage():
-    hidden = soft_signal_rw(int, 1, name="det-hidden")
-    also_hidden = soft_signal_rw(int, 2, name="det-also_hidden")
-    kept = soft_signal_rw(int, 3, name="det-kept")
-    suppress = SetSuppressLogic({"det-hidden", "det-also_hidden"})
-    det = DetectorLogic(suppress=suppress).with_device("det")
-    det.hidden, det.also_hidden, det.kept = hidden, also_hidden, kept
-    for signal in (hidden, also_hidden, kept):
-        det.set_readable_format(signal, Format.HINTED_SIGNAL)
-    await det.stage()
-    await det.prepare(TriggerInfo())
-    await det.trigger()
-
-    description = await det.describe()
-
-    assert set(description) == {"det-kept"}
-
-    # The same result at a later prepare is no change
-    await det.prepare(TriggerInfo())
-    await det.trigger()
-
-    # A different result is, until the next stage takes it
-    suppress.hidden = {"det-hidden"}
-    with pytest.raises(
-        RuntimeError,
-        match=re.escape(
-            "det: hidden datakeys changed since the first prepare() after "
-            "stage(): ['det-also_hidden']. unstage() and stage() to use the new values."
-        ),
-    ):
-        await det.prepare(TriggerInfo())
-    await det.unstage()
-    await det.stage()
-    await det.prepare(TriggerInfo())
-    await det.trigger()
-    assert set(await det.describe()) == {"det-also_hidden", "det-kept"}
-
-
 class _HangingLogic:
     """A data logic whose start_provider never returns, recording if it runs."""
 
@@ -1660,25 +1675,3 @@ async def test_failed_start_provider_stops_the_others_starting(hanging, failing)
 
     assert not hanging_logic.running
     await det.unstage()
-
-
-async def test_hidden_datakeys_are_asked_before_the_trigger_logic_is_prepared():
-    calls: list[str] = []
-
-    class RecordingTriggerLogic(JustInternalTriggerLogic):
-        async def prepare_internal(self, num: int, livetime: float, deadtime: float):
-            calls.append("prepare_internal")
-
-    class RecordingSuppressLogic(DetectorSuppressLogic):
-        async def hidden_datakeys(self) -> set[str]:
-            calls.append("hidden_datakeys")
-            return set()
-
-    det = DetectorLogic(
-        trigger=RecordingTriggerLogic(), suppress=RecordingSuppressLogic()
-    ).with_device("det")
-    await det.stage()
-
-    await det.prepare(TriggerInfo())
-
-    assert calls == ["hidden_datakeys", "prepare_internal"]

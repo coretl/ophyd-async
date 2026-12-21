@@ -182,6 +182,8 @@ async def test_prepare_hdf(
             call.driver.image_mode.put(adcore.ADImageMode.MULTIPLE),
             call.driver.num_images.put(3),
             call.hdf.num_frames_chunks.put(1),
+            call.hdf.nd_attribute_chunk.put(16384),
+            call.hdf.num_frames_flush.put(1),
             call.hdf.chunk_size_auto.put(True),
             call.hdf.num_extra_dims.put(0),
             call.hdf.lazy_open.put(True),
@@ -236,50 +238,58 @@ async def test_prepare_multipart(
     )
 
 
+# A frame is 768 * 1024 * 2 bytes
+FRAME_BYTES = 1572864
+
+
 @pytest.mark.parametrize(
-    "size_x,size_y,flush_period,livetime,deadtime,exposures_per_collection,"
-    "expected_frames_per_chunk",
+    "flush_period,livetime,deadtime,exposures_per_collection,compression,"
+    "max_chunk_bytes,expected_frames_per_chunk",
     [
         # 0.5s flush / 0.01s period -> 50 frames per chunk (#1309)
-        (256, 16, 0.5, 0.01, 0.0, 1, 50),
+        (0.5, 0.01, 0.0, 1, adcore.NDFileHDF5Compression.NONE, 100 * FRAME_BYTES, 50),
         # 0.5s flush / 0.05s period -> 10 frames per chunk
-        (256, 16, 0.5, 0.04, 0.01, 1, 10),
-        # 0.5s flush / 0.03s period -> 16.7 frames, rounded to 17
-        (256, 16, 0.5, 0.03, 0.0, 1, 17),
+        (0.5, 0.04, 0.01, 1, adcore.NDFileHDF5Compression.NONE, 100 * FRAME_BYTES, 10),
         # A sub-frame flush period floors to a single frame per chunk
-        (256, 16, 0.001, 0.05, 0.0, 1, 1),
+        (0.001, 0.05, 0.0, 1, adcore.NDFileHDF5Compression.NONE, 100 * FRAME_BYTES, 1),
         # 5 exposures of 0.01s make each frame written, so 0.5s holds 10
-        (256, 16, 0.5, 0.01, 0.0, 5, 10),
-        # 1.5 MiB frames: a 4 MiB chunk holds 2 of the 50
-        (1024, 768, 0.5, 0.01, 0.0, 1, 2),
-        # 8 MiB frames: still one per chunk
-        (2048, 2048, 0.5, 0.01, 0.0, 1, 1),
+        (0.5, 0.01, 0.0, 5, adcore.NDFileHDF5Compression.NONE, 100 * FRAME_BYTES, 10),
+        # No flush period: readable as soon as written
+        (0.0, 0.01, 0.0, 1, adcore.NDFileHDF5Compression.NONE, 100 * FRAME_BYTES, 1),
+        # Unknown collection period
+        (0.5, 0.0, 0.0, 1, adcore.NDFileHDF5Compression.NONE, 100 * FRAME_BYTES, 1),
+        # 211 frames per flush, but only 100 fit in the cap
+        (2.11, 0.01, 0.0, 1, adcore.NDFileHDF5Compression.NONE, 100 * FRAME_BYTES, 100),
+        # Compressed chunks are never flushed part filled
+        (0.5, 0.01, 0.0, 1, adcore.NDFileHDF5Compression.ZLIB, 100 * FRAME_BYTES, 1),
     ],
 )
 async def test_hdf_chunk_sized_from_flush_period(
     static_path_provider: StaticPathProvider,
-    size_x: int,
-    size_y: int,
     flush_period: float,
     livetime: float,
     deadtime: float,
     exposures_per_collection: int,
+    compression: adcore.NDFileHDF5Compression,
+    max_chunk_bytes: int,
     expected_frames_per_chunk: int,
 ):
-    """A TriggerInfo flush_period sizes the HDF chunk from the collection period,
-    capped at 4 MiB."""
+    """A TriggerInfo flush_period sizes the HDF chunk from the collection period."""
     async with init_devices(mock=True):
         det = adsimdetector.SimDetector(
             "PREFIX:",
-            adcore.ADDataFactory.hdf(static_path_provider),
+            adcore.ADDataFactory.hdf(
+                static_path_provider, max_chunk_bytes=max_chunk_bytes
+            ),
             # Averages the exposures of each collection into one frame
             proc_suffix="PROC:",
         )
-    set_mock_value(det.driver.array_size_x, size_x)
-    set_mock_value(det.driver.array_size_y, size_y)
+    set_mock_value(det.driver.array_size_x, 1024)
+    set_mock_value(det.driver.array_size_y, 768)
     set_mock_value(det.driver.data_type, adcore.ADBaseDataType.UINT16)
     writer = det.get_plugin("hdf", adcore.NDFileHDF5IO)
     set_mock_value(writer.file_path_exists, True)
+    set_mock_value(writer.compression, compression)
     await det.stage()
     await det.prepare(
         TriggerInfo(
@@ -291,15 +301,78 @@ async def test_hdf_chunk_sized_from_flush_period(
         )
     )
     assert await writer.num_frames_chunks.get_value() == expected_frames_per_chunk
+    assert await writer.num_frames_flush.get_value() == expected_frames_per_chunk
+    assert await writer.nd_attribute_chunk.get_value() == 16384
     await det.kickoff()
     (sr, *_) = [doc async for doc in det.collect_asset_docs(3)]  # pyright: ignore[reportAttributeAccessIssue]
     await det.unstage()
     assert sr[0] == "stream_resource"
     assert sr[1]["parameters"]["chunk_shape"] == (
         expected_frames_per_chunk,
-        size_y,
-        size_x,
+        768,
+        1024,
     )
+
+
+@pytest.fixture
+async def ioc_chunking_det(
+    static_path_provider: StaticPathProvider,
+) -> adcore.AreaDetector[adcore.ADBaseIO]:
+    async with init_devices(mock=True):
+        detector = adsimdetector.SimDetector(
+            "PREFIX:",
+            adcore.ADDataFactory.hdf(static_path_provider, calculate_chunking=False),
+        )
+    set_mock_value(detector.driver.array_size_x, 1024)
+    set_mock_value(detector.driver.array_size_y, 768)
+    set_mock_value(detector.driver.data_type, adcore.ADBaseDataType.UINT16)
+    set_mock_value(
+        detector.get_plugin("hdf", adcore.NDFileHDF5IO).file_path_exists, True
+    )
+    return detector
+
+
+@pytest.mark.parametrize(
+    "ioc_chunk,ioc_attribute_chunk,expected_chunk",
+    # A fresh IOC reads 0 for both
+    [(0, 0, 1), (8, 200, 8)],
+)
+async def test_hdf_without_calculate_chunking_uses_the_ioc_chunks(
+    ioc_chunking_det: adcore.AreaDetector[adcore.ADBaseIO],
+    ioc_chunk: int,
+    ioc_attribute_chunk: int,
+    expected_chunk: int,
+):
+    writer = ioc_chunking_det.get_plugin("hdf", adcore.NDFileHDF5IO)
+    set_mock_value(writer.num_frames_chunks, ioc_chunk)
+    set_mock_value(writer.nd_attribute_chunk, ioc_attribute_chunk)
+    await ioc_chunking_det.stage()
+
+    await ioc_chunking_det.prepare(
+        TriggerInfo(livetime=0.01, number_of_events=3, flush_period=0.5)
+    )
+
+    (sr, *_) = [doc async for doc in ioc_chunking_det.collect_asset_docs(3)]  # pyright: ignore[reportAttributeAccessIssue]
+    assert sr[0] == "stream_resource"
+    assert sr[1]["parameters"]["chunk_shape"] == (expected_chunk, 768, 1024)
+    assert await writer.num_frames_flush.get_value() == expected_chunk
+    # The IOC's chunks are left as they were
+    assert await writer.num_frames_chunks.get_value() == ioc_chunk
+    assert await writer.nd_attribute_chunk.get_value() == ioc_attribute_chunk
+
+
+async def test_hdf_compressed_ioc_chunk_of_many_frames_raises(
+    ioc_chunking_det: adcore.AreaDetector[adcore.ADBaseIO],
+):
+    writer = ioc_chunking_det.get_plugin("hdf", adcore.NDFileHDF5IO)
+    set_mock_value(writer.compression, adcore.NDFileHDF5Compression.BLOSC)
+    set_mock_value(writer.num_frames_chunks, 8)
+    await ioc_chunking_det.stage()
+
+    with pytest.raises(ValueError, match="NumFramesChunks.*is 8"):
+        await ioc_chunking_det.prepare(
+            TriggerInfo(livetime=0.01, number_of_events=3, flush_period=0.5)
+        )
 
 
 @pytest.mark.parametrize(

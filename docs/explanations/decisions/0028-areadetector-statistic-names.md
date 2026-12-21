@@ -1,4 +1,4 @@
-# 27. One name per areaDetector statistic, chosen by the plugin's switches
+# 28. One name per areaDetector statistic, chosen by the plugin's switches
 
 Date: 2026-11-03
 
@@ -41,31 +41,35 @@ two writers stamp it.
 
 `NDROIStatIO` names each channel at `stage()`, as `<plugin name>-<Name PV>` with the PV
 sanitised, or with the channel number if `Name` is empty. So the names say what each
-channel measures. Naming at `stage()` keeps asking for the enabled params free of side
-effects. Two channels with the same name raise there.
+channel measures. Naming at `stage()` keeps `get_nd_params()` free of side effects. Two
+channels with the same name raise there.
 
 ### The plugin's PVs decide which statistics are used
 
 The plugin's switches make the IOC produce the data, and settings already store them.
 Switches in Python could only disagree with them.
 
-- `NDPluginBaseIO.get_enabled_params()` returns the `NDParam`s that the plugin's own
-  switches have on, such as `ComputeStatistics` or an ROI channel's `Use`. It returns
-  `None` if the plugin's switches gate none of its read signals. It ignores
-  `EnableCallbacks`, which its callers check once.
-- `published_params(plugin)` returns the enabled params of an enabled plugin whose signal
-  is registered to be read. The HDF writer's NDAttributes and the time series both
-  publish exactly these, so each publishes what the other would.
-- `AreaDetector`'s `DetectorSuppressLogic` ([ADR 0026](0026-detector-is-a-flyable.md))
-  walks the detector's readable tree through its `CHILD` formats, not the Device tree, so
-  it finds a stats plugin registered under an ROI plugin. It hides every read signal of a
-  disabled plugin, as that produces nothing. For an enabled plugin it hides the read
-  signals its params leave out.
-- Only a plugin whose switches no logic writes may gate its readables. Then the hidden
-  set can be read before the trigger logic is prepared. Stats and ROI stat plugins are
-  such plugins: a logic is given them by reference and only reads their switches. The
-  process plugin and the circular buffer are not `StandardReadable`, so they have nothing
-  to read or hide and are not asked.
+- `NDReadablePluginIO.get_nd_params()` lists every `NDParam` the plugin can compute, each
+  with the `switch` that computes it, such as `ComputeStatistics` or an ROI channel's
+  `Use`, or `None` if `EnableCallbacks` alone does. It reads nothing, so `EnableCallbacks`
+  and each distinct switch are read once, together.
+- A readable plugin (`NDStatsIO`, `NDROIStatIO`, `NDROIIO`) reads its switches at
+  `stage()` and, until `unstage()`, hides what they gate. While it is disabled that is
+  every signal it registers, configuration included, as it then produces nothing
+  ([ADR 0026](0026-detector-is-a-flyable.md)). Otherwise it is the signals of the params
+  it does not compute. A stats plugin registered under an ROI plugin is staged by it, so
+  nothing has to find it.
+- `NDReadablePluginIO.get_published_nd_params()` returns the params whose signal the
+  plugin reads, so it follows what `stage()` read and reads no switch itself. The HDF
+  writer's NDAttributes and the time series both publish exactly these, so each publishes
+  what the other would.
+- A switch changed since `stage()` is not noticed until the next one. It has no check at
+  `prepare()`, which would read every switch again at each step point.
+- Only a plugin whose switches no logic writes may gate its readables, so the detector's
+  own logics cannot change them during a stage. Readable plugins are such plugins: a logic
+  is given them by reference and only reads their switches. The process plugin, file
+  writers and the circular buffer are plain `NDPluginBaseIO`, so they are not readable and
+  have nothing to hide.
 
 Only the plugin registered as a readable hints a statistic, whichever way serves it.
 

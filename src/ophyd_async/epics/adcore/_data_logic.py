@@ -1,10 +1,9 @@
 import asyncio
 import math
 import warnings
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
-from typing import Any
 from xml.etree import ElementTree as ET
 
 import numpy as np
@@ -22,12 +21,10 @@ from ophyd_async.core import (
     StreamResourceDataProvider,
     StreamResourceInfo,
     UnboundedDataLogic,
-    get_readable_contributions,
     merge_gathered_dicts,
     set_and_wait_for_value,
     wait_for_value,
 )
-from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.epics.core import stop_busy_record
 
 from ._io import (
@@ -36,14 +33,17 @@ from ._io import (
     ADBaseIO,
     ADFileWriteMode,
     NDArrayBaseIO,
+    NDFileHDF5Compression,
     NDFileHDF5IO,
     NDParam,
     NDPluginBaseIO,
     NDPluginFileIO,
+    NDReadablePluginIO,
     NDROIStatIO,
     NDROIStatTSControl,
     NDStatsIO,
     NDStatsTSAcquireMode,
+    plugin_is_enabled,
 )
 from ._ndattribute import (
     NDAttributeDataType,
@@ -51,6 +51,12 @@ from ._ndattribute import (
     NDAttributePvDbrType,
     ndattributes_to_xml,
 )
+
+# Values in an NDAttribute chunk, which the IOC falls back to when it is 0
+_NDATTRIBUTE_CHUNK = 16384
+
+# The DLS GPFS block size
+_MAX_CHUNK_BYTES = 16 * 1024 * 1024
 
 
 @dataclass
@@ -69,13 +75,10 @@ class NDArrayDescription:
     color_mode_signal: SignalR[ADBaseColorMode]
 
 
-async def get_ndarray_resource_info(
+async def get_ndarray_shape_and_dtype(
     array_description: NDArrayDescription,
-    data_key: str,
-    parameters: dict[str, Any],
-    frames_per_chunk: int = 1,
-) -> StreamResourceInfo:
-    # Grab the dimensions and datatype of the NDArray
+) -> tuple[tuple[int, ...], np.dtype]:
+    """The shape of one NDArray frame and its numpy data type."""
     shape, datatype, color_mode = await asyncio.gather(
         asyncio.gather(*[sig.get_value() for sig in array_description.shape_signals]),
         array_description.data_type_signal.get_value(),
@@ -94,19 +97,13 @@ async def get_ndarray_resource_info(
         raise RuntimeError(
             f"Unsupported ColorMode {color_mode}! Only Mono and RGB1 are supported."
         )
-    return StreamResourceInfo(
-        data_key=data_key,
-        shape=tuple(shape),
-        chunk_shape=(frames_per_chunk, *shape),
-        dtype_numpy=np.dtype(datatype.value.lower()).str,
-        parameters=parameters,
-    )
+    return tuple(shape), np.dtype(datatype.value.lower())
 
 
 async def get_ndattribute_dtype_source(
     datakey_name: str,
     elements: Sequence[NDArrayBaseIO],
-    sources: Sequence[NDPluginBaseIO] = (),
+    sources: Sequence[NDReadablePluginIO] = (),
 ) -> dict[str, tuple[str, str, str]]:
     """The datakey, dtype and source of each NDAttribute stamped on a frame, by name.
 
@@ -154,51 +151,8 @@ def _device_tree(devices: Iterable[Device]) -> Iterator[Device]:
         yield from _device_tree(child for _, child in device.children())
 
 
-# The formats that put a signal in read(), rather than in configuration
-_READ_FORMATS = (
-    Format.HINTED_SIGNAL,
-    Format.UNCACHED_SIGNAL,
-    Format.HINTED_UNCACHED_SIGNAL,
-)
-
-
-def _read_signals(device: Device) -> Iterator[SignalR]:
-    """The signals a device registers to be read, down its readable children."""
-    for entry in get_readable_contributions(device):
-        match entry:
-            case (child, Format.CHILD):
-                yield from _read_signals(child)
-            case (signal, format) if format in _READ_FORMATS:
-                yield signal
-            case _:
-                pass
-
-
-async def published_params(plugin: NDPluginBaseIO) -> list[NDParam]:
-    """The enabled params of an enabled plugin whose signal it registers to be read.
-
-    These are what `ADHDFDataLogic` writes as NDAttributes and the time series
-    data logic publishes.
-    """
-    enabled, params = await asyncio.gather(
-        plugin_is_enabled(plugin), plugin.get_enabled_params()
-    )
-    read = set(_read_signals(plugin))
-    return [param for param in params or () if enabled and param.signal in read]
-
-
-async def plugin_is_enabled(plugin: NDPluginBaseIO) -> bool:
-    """Whether a plugin is switched on, so is receiving NDArrays.
-
-    The nearest thing to "is this plugin in the chain": a plugin with callbacks
-    disabled certainly is not, though an enabled one may still have its
-    `nd_array_port` pointed somewhere else.
-    """
-    return await plugin.enable_callbacks.get_value() is EnableDisable.ENABLE
-
-
 async def _write_ndattribute_dtype_source(
-    source: NDPluginBaseIO,
+    source: NDReadablePluginIO,
 ) -> dict[str, tuple[str, str]]:
     ndattributes = [
         NDAttributeParam(
@@ -207,7 +161,7 @@ async def _write_ndattribute_dtype_source(
             datatype=NDAttributeDataType.DOUBLE,
             addr=param.addr,
         )
-        for param in await published_params(source)
+        for param in source.get_published_nd_params()
     ]
     xml = ndattributes_to_xml(ndattributes)
     capacity = await source.nd_attributes_file_nelm.get_value()
@@ -288,21 +242,6 @@ async def _ensure_writer_ready(writer: NDPluginFileIO, always_enable: bool) -> N
         await writer.enable_callbacks.set(EnableDisable.ENABLE)
 
 
-# The largest HDF chunk a flush period may size. TODO: check with reviewers that
-# 4 MiB suits GPFS, and whether it should be a parameter
-_MAX_CHUNK_BYTES = 4 * 1024 * 1024
-
-
-def _frames_per_flush(
-    flush_period: float, collection_period: float, frame: StreamResourceInfo
-) -> int:
-    """The frames a flush period holds, capped so a chunk is `_MAX_CHUNK_BYTES`."""
-    # Made with one frame per chunk, so the chunk shape is the frame's
-    frame_bytes = math.prod(frame.chunk_shape) * np.dtype(frame.dtype_numpy).itemsize
-    wanted = round(flush_period / collection_period)
-    return max(1, min(wanted, _MAX_CHUNK_BYTES // frame_bytes))
-
-
 async def _start_capture(writer: NDPluginFileIO) -> None:
     await set_and_wait_for_value(writer.capture, True, wait_for_set_completion=False)
     # Capturing resets NumCaptured, which the detector reads as its baseline
@@ -324,6 +263,11 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
         written, not parsed.
     :param datakey_suffix: Suffix to append to the data key for the main dataset
     :param hinted: Include the image in hints. Set False for BestEffortCallback.
+    :param calculate_chunking: Set `NumFramesChunks` and `NDAttributeChunk` from the
+        flush period and `max_chunk_bytes`. If False they are read from the IOC, which
+        must be set to 1 frame per chunk when the frames are compressed upstream of
+        the writer. `NumFramesFlush` is set either way.
+    :param max_chunk_bytes: The most bytes of images a chunk may hold.
     """
 
     array_description: NDArrayDescription
@@ -331,13 +275,15 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
     writer: NDFileHDF5IO
     driver: NDArrayBaseIO | None = None
     plugins: Sequence[NDPluginBaseIO] = ()
-    ndattribute_sources: Sequence[NDPluginBaseIO] = ()
+    ndattribute_sources: Sequence[NDReadablePluginIO] = ()
     datakey_suffix: str = ""
     hinted: bool = True
     #: False sits out the scans of a stage if the plugin is off at the first
     #: prepare() of the stage. True switches the plugin on (EnableCallbacks) on
     #: stage(), so it serves every scan.
     always_enable: bool = False
+    calculate_chunking: bool = True
+    max_chunk_bytes: int = _MAX_CHUNK_BYTES
 
     async def ensure_ready(self) -> None:
         await _ensure_writer_ready(self.writer, self.always_enable)
@@ -359,45 +305,41 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             for element in elements
             if not any(element is source for source in self.ndattribute_sources)
         ]
-        main_dataset, ndattributes = await asyncio.gather(
-            get_ndarray_resource_info(
-                array_description=self.array_description,
-                data_key=datakey_name,
-                parameters={"dataset": "/entry/data/data"},
-            ),
+        (shape, dtype), ndattributes = await asyncio.gather(
+            get_ndarray_shape_and_dtype(self.array_description),
             get_ndattribute_dtype_source(
                 datakey_name, parsed, self.ndattribute_sources
             ),
         )
-        # Size the HDF chunk to hold a flush period of collections, e.g. 400 Hz
-        # (2.5 ms) with a 0.5 s flush period gives 200 frames per chunk (#1309).
-        # Otherwise use the chunk size set on the IOC, forcing a fresh-startup 0
-        # to 1.
-        if flush_period > 0 and collection_period > 0:
-            frames_per_chunk = _frames_per_flush(
-                flush_period, collection_period, main_dataset
-            )
-        else:
-            frames_per_chunk = await self.writer.num_frames_chunks.get_value() or 1
-        main_dataset.chunk_shape = (frames_per_chunk, *main_dataset.chunk_shape[1:])
+        frame_bytes = math.prod(shape) * dtype.itemsize
+        frames_per_chunk, attribute_chunk = await self._chunking(
+            frame_bytes, collection_period, flush_period
+        )
+        main_dataset = StreamResourceInfo(
+            data_key=datakey_name,
+            shape=shape,
+            chunk_shape=(frames_per_chunk, *shape),
+            dtype_numpy=dtype.str,
+            parameters={"dataset": "/entry/data/data"},
+        )
         ndattribute_datasets = [
             StreamResourceInfo(
                 data_key=data_key,
                 shape=(),
-                # NDAttributes appear to always be configured with
-                # this chunk size
-                chunk_shape=(16384,),
+                chunk_shape=(attribute_chunk,),
                 dtype_numpy=dtype_numpy,
                 source=source,
                 parameters={"dataset": f"/entry/instrument/NDAttributes/{attr_name}"},
             )
             for attr_name, (data_key, dtype_numpy, source) in ndattributes.items()
         ]
-        # Write back the chunk size the main dataset is described with, so the
-        # file matches the chunk_shape in its stream resource either way
-        await self.writer.num_frames_chunks.set(frames_per_chunk)
+        # ADCore refuses a flush period shorter than the chunk, so set the chunk first
+        if self.calculate_chunking:
+            await self.writer.num_frames_chunks.set(frames_per_chunk)
+            await self.writer.nd_attribute_chunk.set(attribute_chunk)
+        await self.writer.num_frames_flush.set(frames_per_chunk)
         # Setup the HDF writer
-        coros: list[Awaitable] = [
+        await asyncio.gather(
             self.writer.chunk_size_auto.set(True),
             self.writer.num_extra_dims.set(0),
             self.writer.lazy_open.set(True),
@@ -406,8 +348,7 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             prepare_file_paths(
                 path_info=path_info, file_template="%s%s.h5", writer=self.writer
             ),
-        ]
-        await asyncio.gather(*coros)
+        )
         await _start_capture(self.writer)
         return StreamResourceDataProvider(
             uri=f"{path_info.directory_uri}{path_info.filename}.h5",
@@ -417,6 +358,37 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             collections_per_event=collections_per_event,
             flush_signal=self.writer.flush_now,
         )
+
+    async def _chunking(
+        self, frame_bytes: int, collection_period: float, flush_period: float
+    ) -> tuple[int, int]:
+        """Return the frames per image chunk and the values per NDAttribute chunk."""
+        compressed = await self.writer.compression.get_value() != (
+            NDFileHDF5Compression.NONE
+        )
+        if self.calculate_chunking:
+            attribute_chunk = _NDATTRIBUTE_CHUNK
+            if compressed:
+                frames_per_chunk = 1
+            else:
+                frames_per_flush = 1
+                if flush_period > 0 and collection_period > 0:
+                    frames_per_flush = max(1, round(flush_period / collection_period))
+                frames_in_cap = max(1, self.max_chunk_bytes // frame_bytes)
+                frames_per_chunk = min(frames_per_flush, frames_in_cap)
+        else:
+            # An IOC that has never been set reads 0 for both
+            frames_per_chunk = await self.writer.num_frames_chunks.get_value() or 1
+            attribute_chunk = (
+                await self.writer.nd_attribute_chunk.get_value() or _NDATTRIBUTE_CHUNK
+            )
+            if compressed and frames_per_chunk > 1:
+                raise ValueError(
+                    f"{self.writer.compression.source} is not None, so a chunk "
+                    f"must hold 1 frame, but {self.writer.num_frames_chunks.source} "
+                    f"is {frames_per_chunk}. Set it to 1 on the IOC."
+                )
+        return frames_per_chunk, attribute_chunk
 
     async def ensure_stopped(self) -> None:
         await stop_busy_record(self.writer.capture)
@@ -468,9 +440,12 @@ class ADMultipartDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             return None
         datakey_name = name + self.datakey_suffix
         path_info = self.path_provider(datakey_name)
-        main_dataset = await get_ndarray_resource_info(
-            array_description=self.array_description,
+        shape, dtype = await get_ndarray_shape_and_dtype(self.array_description)
+        main_dataset = StreamResourceInfo(
             data_key=datakey_name,
+            shape=shape,
+            chunk_shape=(1, *shape),
+            dtype_numpy=dtype.str,
             parameters={"template": path_info.filename + "_{:06d}" + self.extension},
         )
         # Setup the file writer
@@ -558,7 +533,7 @@ class TimeSeriesDataLogic(BoundedDataLogic[EventPageDataProvider]):
         flush_period: float,
     ) -> EventPageDataProvider | None:
         # The buffer is sized by count, not rate, so neither period is used
-        params = await published_params(self.plugin)
+        params = self.plugin.get_published_nd_params()
         arrays = {
             param.signal.name: param.ts_signal
             for param in params
@@ -706,7 +681,9 @@ class ADDataFactory:
         | None = None,
         hinted: bool = True,
         always_enable: bool = False,
-        ndattribute_sources: Sequence[NDPluginBaseIO] = (),
+        ndattribute_sources: Sequence[NDReadablePluginIO] = (),
+        calculate_chunking: bool = True,
+        max_chunk_bytes: int = _MAX_CHUNK_BYTES,
     ) -> "ADDataFactory":
         """Create a factory for an HDF5 file writer.
 
@@ -734,6 +711,9 @@ class ADDataFactory:
             NDAttributes of the driver and of the detector's plugins that are
             not listed are parsed from their `nd_attributes_file` as the user
             set it.
+        :param calculate_chunking: See `ADHDFDataLogic`. Pass False when frames
+            are compressed upstream of the writer.
+        :param max_chunk_bytes: See `ADHDFDataLogic`.
         """
 
         def build(prefix, driver, plugins):
@@ -749,6 +729,8 @@ class ADDataFactory:
                 datakey_suffix=datakey_suffix,
                 hinted=hinted,
                 always_enable=always_enable,
+                calculate_chunking=calculate_chunking,
+                max_chunk_bytes=max_chunk_bytes,
             )
             return (writer_name, writer), data_logic
 

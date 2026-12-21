@@ -74,7 +74,7 @@ class KinetixTriggerLogic(DetectorTriggerLogic):
 
     async def prepare_internal(self, num: int, livetime: float, deadtime: float):
         await self.driver.trigger_mode.set(KinetixTriggerMode.INTERNAL)
-        await prepare_exposures(self.driver, num, livetime, deadtime)
+        await prepare_exposures(self.driver, num, livetime)
 
     async def prepare_edge(self, num: int, livetime: float):
         await self.driver.trigger_mode.set(KinetixTriggerMode.EDGE)

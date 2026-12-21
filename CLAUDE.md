@@ -56,6 +56,8 @@ tox -p                  # all envs in parallel (CI equivalent)
 - **A lone marker value is a `typing_extensions.Sentinel`** (`KICKED_OFF = Sentinel("KICKED_OFF")`, usable as its own type in hints), not a one-member `Enum`, unless it crosses a serialisation boundary or is compared `==` to plain values: `CALCULATE_TIMEOUT` stays a string because pydantic fields and YAML/JSON plan arguments carry it.
 - **A `FlyableLogic` context class has a leading underscore and stays out of `__all__`** (`_MotorPrepareCtx`). It is passed only between one logic's own hooks, so its contents are not public API and can change in any release (e.g. `_PmacPrepareCtx.path` holds a `scanspec.core.Path`, which changes with scanspec v2). It still appears in public signatures, so list it by qualified name in the `nitpick_ignore` list in `docs/conf.py`.
 
+- **Order methods top-down.** Public methods in the order they are used (for a logic, its lifecycle), each followed by the private helpers it calls, in call order. A helper shared by several methods goes after the last of them. A reader then meets a call before its definition and never has to scroll back up.
+
 ## Updating this guide
 
 Say **"Update CLAUDE.md with…"** to persist a convention (Copilot has no auto-memory — it must be written here). Claude also keeps private auto-memory under `~/.claude/projects/…/memory/`; durable, shareable rules belong here.
