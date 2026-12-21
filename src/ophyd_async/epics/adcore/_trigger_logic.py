@@ -2,10 +2,9 @@ import asyncio
 from dataclasses import dataclass
 
 from ophyd_async.core import (
-    DetectorTriggerLogic as _DetectorTriggerLogic,
-)
-from ophyd_async.core import (
+    DetectorTriggerLogic,
     EnableDisable,
+    SignalR,
     TriggerInfo,
 )
 
@@ -104,6 +103,7 @@ async def trigger_info_from_driver(
     driver: ADBaseIO,
     process_plugin: NDProcessIO | None = None,
     has_acquire_period: bool = True,
+    num_images: SignalR[int] | None = None,
 ) -> TriggerInfo:
     """Read the default TriggerInfo for AD detectors back from the driver.
 
@@ -112,9 +112,10 @@ async def trigger_info_from_driver(
     :param has_acquire_period:
         Whether the detector has an acquire period. If not, it is not read back, so
         the implicit prepare never writes it.
+    :param num_images: The signal holding the images per trigger, if not the driver's
     """
-    num_images, livetime = await asyncio.gather(
-        driver.num_images.get_value(),
+    images, livetime = await asyncio.gather(
+        (num_images or driver.num_images).get_value(),
         driver.acquire_time.get_value(),
     )
     period = await driver.acquire_period.get_value() if has_acquire_period else livetime
@@ -122,7 +123,7 @@ async def trigger_info_from_driver(
         process_plugin
     )
     return TriggerInfo(
-        collections_per_event=max(1, num_images // exposures_per_collection),
+        collections_per_event=max(1, images // exposures_per_collection),
         exposures_per_collection=exposures_per_collection,
         livetime=livetime,
         deadtime=max(0.0, period - livetime),
@@ -130,7 +131,7 @@ async def trigger_info_from_driver(
 
 
 @dataclass
-class ADContAcqTriggerLogic(_DetectorTriggerLogic):
+class ADContAcqTriggerLogic(DetectorTriggerLogic):
     driver: ADBaseIO
     cb_plugin: NDCircularBuffIO
     process_plugin: NDProcessIO | None
@@ -166,20 +167,7 @@ class ADContAcqTriggerLogic(_DetectorTriggerLogic):
         await prepare_filter(self.process_plugin, exposures_per_collection)
 
     async def default_trigger_info(self) -> TriggerInfo:
-        # Read post_count (not driver.num_images) because the CB plugin's
-        # post_count is what governs how many frames are buffered per trigger
-        # in continuous-acquisition mode, not the driver's num_images.
-        post_count, livetime, period = await asyncio.gather(
-            self.cb_plugin.post_count.get_value(),
-            self.driver.acquire_time.get_value(),
-            self.driver.acquire_period.get_value(),
-        )
-        exposures_per_collection = await _exposures_per_collection_from_filter(
-            self.process_plugin
-        )
-        return TriggerInfo(
-            collections_per_event=max(1, post_count // exposures_per_collection),
-            exposures_per_collection=exposures_per_collection,
-            livetime=livetime,
-            deadtime=max(0.0, period - livetime),
+        # The CB plugin's post_count sets the frames per trigger, not num_images
+        return await trigger_info_from_driver(
+            self.driver, self.process_plugin, num_images=self.cb_plugin.post_count
         )

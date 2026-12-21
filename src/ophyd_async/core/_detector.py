@@ -8,7 +8,6 @@ from abc import ABC, abstractmethod
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
-    Collection,
     Iterator,
     Mapping,
     Sequence,
@@ -30,7 +29,7 @@ from bluesky.protocols import (
     WritesStreamAssets,
 )
 from event_model import DataKey
-from pydantic import Field, PositiveInt, computed_field
+from pydantic import Field, PositiveInt, model_validator
 
 from ._data_providers import DataProvider, StreamableDataProvider
 from ._flyable import KICKED_OFF, NOT_PREPARED, FlyableLogic, StandardFlyable
@@ -75,11 +74,15 @@ class TriggerInfo(ConfinedModel):
 
     livetime: float = Field(default=0.0, ge=0.0)
     """For INTERNAL or EXTERNAL_EDGE triggering, how long should each exposure be.
-    0 means whatever is currently set."""
+    0 means whatever is currently set. For EXTERNAL_LEVEL the plan may set it to the
+    shortest gate period it expects, used to size chunks and the default
+    `collection_timeout`."""
 
     deadtime: float = Field(default=0.0, ge=0.0)
     """For INTERNAL triggering, how long should be left between each exposure.
-    0 means use the minimum the detector supports."""
+    0 means use the minimum the detector supports. For EXTERNAL_LEVEL the plan may set
+    it to the shortest gap between gates it expects, used to size chunks and the
+    default `collection_timeout`."""
 
     exposures_per_collection: PositiveInt = Field(default=1)
     """An exposure corresponds to a single trigger sent to the detector.
@@ -104,35 +107,50 @@ class TriggerInfo(ConfinedModel):
     exposure_timeout: float = Field(
         default_factory=lambda d: d["livetime"] + d["deadtime"] + DEFAULT_TIMEOUT,
         gt=0,
+        # Left out of dumps, so a dumped TriggerInfo loads without the warning
+        exclude=True,
     )
-    """What is the maximum timeout on waiting for an exposure"""
+    """What is the maximum timeout on waiting for an exposure
 
-    collection_timeout: float = Field(
-        default_factory=lambda d: (
-            (d["livetime"] + d["deadtime"]) * d["exposures_per_collection"]
-            + DEFAULT_TIMEOUT
-        ),
-        gt=0,
-    )
+    ```{version-deprecated} 0.24
+    This has no effect, use `collection_timeout` instead.
+    ```
+    """
+
+    collection_timeout: float | None = Field(default=None, gt=0)
     """The longest wait for progress before giving up: the most time allowed
     between one collection being written and the next, not a total for the
-    scan."""
+    scan. `None` means one collection period plus `DEFAULT_TIMEOUT`, worked out
+    at `prepare()`, when the period may be read back from the hardware."""
 
     flush_period: float = Field(default=0.0, ge=0.0)
-    """How many seconds between flushes of the data being written.
+    """How many seconds the plan is willing to wait for collected data to become
+    readable, so a writer sizes its chunks from it.
 
-    A data logic that buffers before it writes sizes that buffer from this and
-    the exposure period, so data appears at roughly this rate: an HDF chunk of
-    `flush_period / period` frames, say. Set it to the rate the plan collects at
-    so a fly scan sees each batch as it lands. 0 means leave whatever the
-    hardware is set to."""
+    This is a target, not a guarantee: a writer flushes more often if a chunk sized
+    from it would be too large, and less often if triggers come slower than planned.
+    A provider only publishes collections that can already be read. 0 means each
+    collection is readable as soon as it is written. See ADR 0027."""
 
-    @computed_field
+    # Back compat - delete before 1.0
+    @model_validator(mode="before")
+    @classmethod
+    def _warn_exposure_timeout(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "exposure_timeout" in data:
+            warnings.warn(
+                DeprecationWarning(
+                    "TriggerInfo.exposure_timeout has no effect, use "
+                    "collection_timeout instead"
+                ),
+                # Out of the validator and `BaseModel.__init__` to the caller
+                stacklevel=3,
+            )
+        return data
+
     @cached_property
     def number_of_collections(self) -> int:
         return self.number_of_events * self.collections_per_event
 
-    @computed_field
     @cached_property
     def number_of_exposures(self) -> int:
         return self.number_of_collections * self.exposures_per_collection
@@ -223,15 +241,18 @@ def _trigger_logic_supported(method) -> bool:
 
 
 def _get_supported_triggers(
-    trigger_logic: DetectorTriggerLogic,
+    trigger_logic: DetectorTriggerLogic | None,
 ) -> set[DetectorTrigger]:
     supported_triggers = set()
-    if _trigger_logic_supported(trigger_logic.prepare_internal):
+    if trigger_logic is None or _trigger_logic_supported(
+        trigger_logic.prepare_internal
+    ):
         supported_triggers.add(DetectorTrigger.INTERNAL)
-    if _trigger_logic_supported(trigger_logic.prepare_edge):
-        supported_triggers.add(DetectorTrigger.EXTERNAL_EDGE)
-    if _trigger_logic_supported(trigger_logic.prepare_level):
-        supported_triggers.add(DetectorTrigger.EXTERNAL_LEVEL)
+    if trigger_logic is not None:
+        if _trigger_logic_supported(trigger_logic.prepare_edge):
+            supported_triggers.add(DetectorTrigger.EXTERNAL_EDGE)
+        if _trigger_logic_supported(trigger_logic.prepare_level):
+            supported_triggers.add(DetectorTrigger.EXTERNAL_LEVEL)
     return supported_triggers
 
 
@@ -289,10 +310,10 @@ class DetectorAcquireLogic(ABC):
 
 
 #: The provider a data logic returns from `start_provider`
-ProviderT = TypeVar("ProviderT", bound=DataProvider)
+DataProviderT = TypeVar("DataProviderT", bound=DataProvider)
 
 
-class DetectorDataLogic(ABC, Generic[ProviderT]):
+class DetectorDataLogic(ABC, Generic[DataProviderT]):
     """Base class for detector data logic: do not inherit from it directly.
 
     Inherit from [](#UnboundedDataLogic).
@@ -337,7 +358,7 @@ class DetectorDataLogic(ABC, Generic[ProviderT]):
         return None
 
 
-class UnboundedDataLogic(DetectorDataLogic[ProviderT]):
+class UnboundedDataLogic(DetectorDataLogic[DataProviderT]):
     """A data logic whose source takes data for as long as it is told to.
 
     For a file writer, or anything else that does not need to know how many
@@ -355,7 +376,7 @@ class UnboundedDataLogic(DetectorDataLogic[ProviderT]):
         collections_per_event: int,
         collection_period: float,
         flush_period: float,
-    ) -> ProviderT | None:
+    ) -> DataProviderT | None:
         """Start writing and return a new provider describing what is written.
 
         Return a [](#StreamableDataProvider) made for `collections_per_event`
@@ -367,8 +388,9 @@ class UnboundedDataLogic(DetectorDataLogic[ProviderT]):
         :param collections_per_event: how many collections make up one event
         :param collection_period: seconds per collection,
             `exposures_per_collection * (livetime + deadtime)`, for sizing
-            chunks (0 means "use whatever is currently set on the hardware")
-        :param flush_period: how often to flush
+            chunks (0 means unknown, which sizes a chunk at 1 frame)
+        :param flush_period: seconds the data may stay unreadable, a target for
+            sizing chunks and flushing
         """
         raise NotImplementedError(self)
 
@@ -377,27 +399,45 @@ class UnboundedDataLogic(DetectorDataLogic[ProviderT]):
 class DetectorCtx:
     """What `prepare()` set up, held until the next `stage()`."""
 
-    #: The plan's TriggerInfo
-    trigger_info: TriggerInfo
+    # Given by prepare() when it makes the context
+
     #: The detector name, which prefixes every datakey
     name: str
+    #: How the detector is triggered
+    trigger: DetectorTrigger
+    #: The events the plan asked for
+    number_of_events: int
+    #: The collections in each event
+    collections_per_event: int
+    #: The plan's target for how long data may stay unreadable
+    flush_period: float
     #: Seconds per collection: `exposures_per_collection` times the livetime
     #: plus deadtime, or what the hardware has set when the livetime is 0 and
     #: its state is preserved
     collection_period: float
+    #: The longest wait for progress before giving up: the plan's
+    #: `collection_timeout` if it set one, otherwise `collection_period` plus
+    #: `DEFAULT_TIMEOUT`
+    collection_timeout: float
+
+    # Filled in by prepare() when it starts the data providers
+
     #: The unbounded data logics of this stage: those that returned a provider
     #: when last started
-    unbounded_logics: Sequence[UnboundedDataLogic[Any]] = ()
+    unbounded_logics: tuple[UnboundedDataLogic[Any], ...] = ()
     #: The providers `unbounded_logics` started, one per logic. Carried over from
     #: the previous prepare if made for the same collections per event,
     #: collection period and flush period, and all have written the same whole
     #: number of events
-    unbounded_providers: Sequence[DataProvider] = ()
+    unbounded_providers: tuple[DataProvider, ...] = ()
     #: The datakeys of every provider, the same at every prepare of the stage
     datakeys: dict[str, DataKey] = field(default_factory=dict)
     #: The collections every unbounded data logic had written at the end of
     #: prepare()
     unbounded_start_collections: int = 0
+
+    # Kept up to date as the detector triggers, starting empty
+
     #: How many trigger()s this prepare has served
     triggers: int = 0
     #: The acquire logic's `acquire()`, run to its yield by prepare() for
@@ -405,11 +445,16 @@ class DetectorCtx:
     external_acquire_gen: AsyncGenerator[None, None] | None = None
 
 
-async def _datakeys(ctx: DetectorCtx) -> dict[str, DataKey]:
-    """The datakeys of every serving provider, raising on one made by more than one."""
-    made = await asyncio.gather(*(p.make_datakeys() for p in ctx.unbounded_providers))
+async def _datakeys(
+    logics: Sequence[DetectorDataLogic[Any]], providers: Sequence[DataProvider]
+) -> dict[str, DataKey]:
+    """The datakeys `providers` make, raising on one made by more than one.
+
+    :param logics: the data logic that started each of `providers`, to name them
+    """
+    made = await asyncio.gather(*(p.make_datakeys() for p in providers))
     makers: dict[str, list[str]] = {}
-    for logic, datakeys in zip(ctx.unbounded_logics, made, strict=True):
+    for logic, datakeys in zip(logics, made, strict=True):
         for key in datakeys:
             makers.setdefault(key, []).append(type(logic).__name__)
     if clashes := {key: names for key, names in makers.items() if len(names) > 1}:
@@ -426,45 +471,38 @@ async def _stop_logics(logics: Sequence[DetectorDataLogic[Any]]) -> None:
     await _gather_or_cancel_all([dl.ensure_stopped() for dl in logics])
 
 
-async def _start_unbounded(ctx: DetectorCtx) -> None:
-    """Start `ctx.unbounded_logics`, keeping those that return a provider."""
-    info = ctx.trigger_info
+async def _start_unbounded(
+    ctx: DetectorCtx, logics: Sequence[UnboundedDataLogic[Any]]
+) -> None:
+    """Start `logics`, keeping those that return a provider in `ctx`."""
     providers = await _gather_or_cancel_all(
         [
             dl.start_provider(
                 ctx.name,
-                info.collections_per_event,
+                ctx.collections_per_event,
                 ctx.collection_period,
-                info.flush_period,
+                ctx.flush_period,
             )
-            for dl in ctx.unbounded_logics
+            for dl in logics
         ]
     )
-    started = list(zip(ctx.unbounded_logics, providers, strict=True))
-    ctx.unbounded_logics = [dl for dl, p in started if p]
-    ctx.unbounded_providers = [p for _, p in started if p]
+    ctx.unbounded_logics, ctx.unbounded_providers = _only_started(logics, providers)
 
 
-def _check_datakeys(ctx: DetectorCtx, before: Collection[str], when: str) -> None:
-    """Raise unless the serving providers make the datakeys `before`."""
-    if missing_or_extra := sorted(set(before) ^ ctx.datakeys.keys()):
-        raise RuntimeError(
-            f"The data logics made {sorted(ctx.datakeys)} at {when}, but "
-            f"{sorted(before)} before it, which differ in {missing_or_extra}: "
-            "a data logic that serves a stage must make the same datakeys for "
-            "all of it, so unstage() and stage() to change what it makes"
-        )
+DataLogicT = TypeVar("DataLogicT", bound=DetectorDataLogic[Any])
 
 
-def _made_for(ctx: DetectorCtx) -> tuple[str, int, float, float]:
-    """What an unbounded provider was made for: it carries over if unchanged."""
-    info = ctx.trigger_info
-    return (
-        ctx.name,
-        info.collections_per_event,
-        ctx.collection_period,
-        info.flush_period,
-    )
+def _only_started(
+    logics: Sequence[DataLogicT], providers: Sequence[DataProvider | None]
+) -> tuple[tuple[DataLogicT, ...], tuple[DataProvider, ...]]:
+    """The logics that returned a provider, and those providers."""
+    started_logics: list[DataLogicT] = []
+    started_providers: list[DataProvider] = []
+    for logic, provider in zip(logics, providers, strict=True):
+        if provider:
+            started_logics.append(logic)
+            started_providers.append(provider)
+    return tuple(started_logics), tuple(started_providers)
 
 
 async def _unbounded_written(ctx: DetectorCtx) -> list[int]:
@@ -474,20 +512,23 @@ async def _unbounded_written(ctx: DetectorCtx) -> list[int]:
     )
 
 
-def _carries_over(
-    previous_ctx: DetectorCtx, ctx: DetectorCtx, written: Sequence[int]
-) -> bool:
+async def _can_reuse_unbounded(previous_ctx: DetectorCtx, ctx: DetectorCtx) -> bool:
     """Whether the unbounded providers of `previous_ctx` can serve `ctx`.
 
-    They can if made for the same scan, and the collections each has `written`
-    are the same whole number of events.
+    They can if made for the same name, collections per event, collection period
+    and flush period, and they have all written the same whole number of events.
     """
-    cpe = ctx.trigger_info.collections_per_event
-    return (
-        _made_for(previous_ctx) == _made_for(ctx)
-        and len(set(written)) <= 1
-        and all(n % cpe == 0 for n in written)
+    cpe = ctx.collections_per_event
+    same_settings = (
+        previous_ctx.name == ctx.name
+        and previous_ctx.collections_per_event == cpe
+        and previous_ctx.collection_period == ctx.collection_period
+        and previous_ctx.flush_period == ctx.flush_period
     )
+    if not same_settings:
+        return False
+    written = await _unbounded_written(previous_ctx)
+    return len(set(written)) <= 1 and all(n % cpe == 0 for n in written)
 
 
 def _collections_offset(ctx: DetectorCtx) -> dict[SignalR[int], int]:
@@ -515,12 +556,11 @@ def _preserve_detector_state() -> bool:
     return os.environ.get("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "NO").upper() == "YES"
 
 
-@dataclass(frozen=True, kw_only=True, eq=False)
 class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
     """Drive a detector through its trigger, acquire and data logics.
 
-    The fields are configuration and never change; what a scan sets up is held
-    in the context, so `dataclasses.replace` makes an independent copy.
+    The logics are configuration and never change; what a scan sets up is held
+    in the context.
 
     :param trigger: sets up exposures; without one only internal triggering
         with the hardware's current timing is supported
@@ -528,25 +568,21 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
     :param data: the data logics, each publishing one part of the data
     """
 
-    trigger: DetectorTriggerLogic | None = None
-    acquire: DetectorAcquireLogic | None = None
-    data: Sequence[UnboundedDataLogic[Any]] = ()
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "data", tuple(self.data))
-
-    @cached_property
-    def supported_triggers(self) -> set[DetectorTrigger]:
-        """The trigger types the trigger logic implements."""
-        if self.trigger is None:
-            return {DetectorTrigger.INTERNAL}
-        return _get_supported_triggers(self.trigger)
-
-    @cached_property
-    def supports_deadtime(self) -> bool:
-        """Whether the trigger logic can calculate a deadtime."""
-        return self.trigger is not None and _trigger_logic_supported(
-            self.trigger.get_deadtime
+    def __init__(
+        self,
+        *,
+        trigger: DetectorTriggerLogic | None = None,
+        acquire: DetectorAcquireLogic | None = None,
+        data: Sequence[UnboundedDataLogic[Any]] = (),
+    ) -> None:
+        self._trigger = trigger
+        self._acquire = acquire
+        self._unbounded = tuple(data)
+        #: The trigger types the trigger logic implements.
+        self.supported_triggers = _get_supported_triggers(trigger)
+        #: Whether the trigger logic can calculate a deadtime.
+        self.supports_deadtime = trigger is not None and _trigger_logic_supported(
+            trigger.get_deadtime
         )
 
     def with_device(self, name: str = "") -> "StandardDetector":
@@ -555,7 +591,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
 
     def get_deadtime(self, config_values: SignalDict) -> float:
         """Return the deadtime the trigger logic calculates from `config_values`."""
-        trigger = error_if_none(self.trigger, "No trigger logic")
+        trigger = error_if_none(self._trigger, "No trigger logic")
         return trigger.get_deadtime(config_values)
 
     async def default_trigger_info(self) -> TriggerInfo:
@@ -566,23 +602,23 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         [`TriggerInfo()`](#TriggerInfo).
         """
         info = TriggerInfo()
-        if _preserve_detector_state() and self.trigger is not None:
-            if not _trigger_logic_supported(self.trigger.default_trigger_info):
+        if _preserve_detector_state() and self._trigger is not None:
+            if not _trigger_logic_supported(self._trigger.default_trigger_info):
                 raise RuntimeError(
                     "OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES is set but the "
                     "trigger logic has no default_trigger_info(): implement it on "
-                    f"{type(self.trigger).__name__} or unset the environment "
+                    f"{type(self._trigger).__name__} or unset the environment "
                     "variable"
                 )
-            info = await self.trigger.default_trigger_info()
+            info = await self._trigger.default_trigger_info()
         return info
 
     async def ensure_ready(self) -> None:
         """Make every data logic and the detector ready, in parallel."""
         await _gather_or_cancel_all(
             [
-                *(dl.ensure_ready() for dl in self.data),
-                *([self.acquire.ensure_ready()] if self.acquire else []),
+                *(dl.ensure_ready() for dl in self._unbounded),
+                *([self._acquire.ensure_ready()] if self._acquire else []),
             ]
         )
 
@@ -591,8 +627,9 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
     ) -> AsyncGenerator[DetectorCtx | WatcherUpdate, None]:
         """Set the trigger logic up, yield the context, then start the data.
 
-        The context holds `value` and the collection period, which is read back
-        from the trigger logic when `value` leaves the livetime at 0. An
+        The context holds the parts of `value` the detector uses, the collection
+        period, which is read back from the trigger logic when `value` leaves the
+        livetime at 0, and the collection timeout worked out from it. An
         externally triggered detector is armed last, after the data logics are
         started so their writers are ready.
         """
@@ -600,13 +637,77 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         # After preparing the trigger logic, as the hardware then holds the
         # values read back
         collection_period = await self._resolve_collection_period(value)
+        collection_timeout = (
+            value.collection_timeout or collection_period + DEFAULT_TIMEOUT
+        )
         ctx = DetectorCtx(
-            trigger_info=value, name=name, collection_period=collection_period
+            name=name,
+            trigger=value.trigger,
+            number_of_events=value.number_of_events,
+            collections_per_event=value.collections_per_event,
+            flush_period=value.flush_period,
+            collection_period=collection_period,
+            collection_timeout=collection_timeout,
         )
         yield ctx
         await self._start_providers(ctx, previous_ctx)
         if value.trigger is not DetectorTrigger.INTERNAL:
             ctx.external_acquire_gen = await self._arm()
+
+    async def _prepare_trigger_logic(self, value: TriggerInfo) -> None:
+        """Set the trigger logic up for `value`, raising if it cannot do it."""
+        if value.trigger not in self.supported_triggers:
+            supported = ", ".join(sorted(t.name for t in self.supported_triggers))
+            raise ValueError(
+                f"Trigger type {value.trigger} not supported, supported types are: "
+                f"[{supported}]"
+            )
+        if not self._trigger:
+            if value.livetime or value.deadtime or value.exposures_per_collection != 1:
+                raise ValueError(
+                    "No trigger logic, so cannot set livetime or deadtime "
+                    "or exposures_per_collection"
+                )
+            return
+        if _trigger_logic_supported(self._trigger.prepare_exposures_per_collection):
+            # Set up even for 1, to clear a previous setting
+            await self._trigger.prepare_exposures_per_collection(
+                value.exposures_per_collection
+            )
+        elif value.exposures_per_collection != 1:
+            raise ValueError(
+                "Multiple exposures per collection not supported: the trigger "
+                "logic must implement prepare_exposures_per_collection()"
+            )
+        match value.trigger:
+            case DetectorTrigger.INTERNAL:
+                await self._trigger.prepare_internal(
+                    num=value.number_of_exposures,
+                    livetime=value.livetime,
+                    deadtime=value.deadtime,
+                )
+            case DetectorTrigger.EXTERNAL_EDGE:
+                await self._trigger.prepare_edge(
+                    num=value.number_of_exposures, livetime=value.livetime
+                )
+            case DetectorTrigger.EXTERNAL_LEVEL:
+                await self._trigger.prepare_level(num=value.number_of_exposures)
+
+    async def _resolve_collection_period(self, value: TriggerInfo) -> float:
+        # A livetime of 0 means "use whatever the detector currently has set",
+        # which a data logic sizing chunks or a buffer by the period needs to
+        # know. Reading it back is reading hardware state, so is opt-in.
+        period = value.livetime + value.deadtime
+        if (
+            value.livetime == 0.0
+            and _preserve_detector_state()
+            and self._trigger is not None
+            and _trigger_logic_supported(self._trigger.default_trigger_info)
+        ):
+            current = await self._trigger.default_trigger_info()
+            if current.livetime or current.deadtime:
+                period = current.livetime + current.deadtime
+        return value.exposures_per_collection * period
 
     async def _start_providers(
         self, ctx: DetectorCtx, previous_ctx: DetectorCtx | None
@@ -620,21 +721,32 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         period, and have all written the same whole number of events, and are
         restarted otherwise. Every provider then starts new stream resources at
         `ctx.unbounded_start_collections`, so each run has its own.
+
+        :raises RuntimeError: at a later `prepare()`, if the logics now make
+            different datakeys from `previous_ctx`.
         """
         if previous_ctx is None:
-            ctx.unbounded_logics = self.data
-            await _start_unbounded(ctx)
-            ctx.datakeys = await _datakeys(ctx)
-        else:
+            # Fresh stage: start every logic
+            await _start_unbounded(ctx, self._unbounded)
+        elif await _can_reuse_unbounded(previous_ctx, ctx):
+            # Reuse the providers
             ctx.unbounded_logics = previous_ctx.unbounded_logics
-            ctx.datakeys = previous_ctx.datakeys
             ctx.unbounded_providers = previous_ctx.unbounded_providers
-            written = await _unbounded_written(ctx)
-            if not _carries_over(previous_ctx, ctx, written):
-                await _stop_logics(ctx.unbounded_logics)
-                await _start_unbounded(ctx)
-                ctx.datakeys = await _datakeys(ctx)
-                _check_datakeys(ctx, previous_ctx.datakeys, "this prepare()")
+        else:
+            # Restart every logic that served the first prepare
+            await _stop_logics(previous_ctx.unbounded_logics)
+            await _start_unbounded(ctx, previous_ctx.unbounded_logics)
+        ctx.datakeys = await _datakeys(ctx.unbounded_logics, ctx.unbounded_providers)
+        if previous_ctx is not None:
+            before = previous_ctx.datakeys
+            if missing_or_extra := sorted(set(before) ^ ctx.datakeys.keys()):
+                raise RuntimeError(
+                    f"The data logics made {sorted(ctx.datakeys)} at this prepare(), "
+                    f"but {sorted(before)} before it, which differ in "
+                    f"{missing_or_extra}: a data logic that serves a stage must make "
+                    "the same datakeys for all of it, so unstage() and stage() to "
+                    "change what it makes"
+                )
         # Every unbounded data logic has written the same: they all started
         # together, after stage() stopped them all, or carried over having done so
         written = await _unbounded_written(ctx)
@@ -652,25 +764,22 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         self, ctx: DetectorCtx
     ) -> AsyncGenerator[KICKED_OFF | WatcherUpdate, None]:
         """Start the fly scan, then report events written until it finishes."""
-        info = ctx.trigger_info
-        events = info.number_of_events
         async with self._acquiring(ctx):
             yield KICKED_OFF
             async for update in self._wait_for(
-                ctx, 0, events, divisor=info.collections_per_event
+                ctx, 0, ctx.number_of_events, divisor=ctx.collections_per_event
             ):
                 yield update
 
     async def step(self, ctx: DetectorCtx) -> AsyncGenerator[WatcherUpdate, None]:
         """Take one step point's exposures and wait for them to be written."""
-        info = ctx.trigger_info
-        if info.number_of_events != 1:
+        if ctx.number_of_events != 1:
             raise ValueError(
                 "trigger() is not supported for multiple events, the detector was "
-                f"prepared with number_of_events={info.number_of_events}: prepare "
+                f"prepared with number_of_events={ctx.number_of_events}: prepare "
                 "with number_of_events=1 for a step scan"
             )
-        if ctx.triggers and info.trigger is not DetectorTrigger.INTERNAL:
+        if ctx.triggers and ctx.trigger is not DetectorTrigger.INTERNAL:
             raise RuntimeError(
                 "An externally triggered detector must be prepared again before "
                 "each trigger()"
@@ -681,110 +790,6 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
                 ctx, ctx.triggers - 1, ctx.triggers, divisor=1
             ):
                 yield update
-
-    async def ensure_stopped(self) -> None:
-        """Stop every data logic and the detector."""
-        await _gather_or_cancel_all(
-            [
-                *(dl.ensure_stopped() for dl in self.data),
-                *([self.acquire.ensure_stopped()] if self.acquire else []),
-            ]
-        )
-
-    def get_hinted_fields(self, name: str, ctx: DetectorCtx | None = None) -> list[str]:
-        """The hinted fields of the data logics, each once.
-
-        :param name: the detector name, which prefixes every datakey, used if
-            `ctx` is `None`
-        :param ctx: the prepared context, whose serving logics are asked for
-            `ctx.name` and whose datakeys filter their fields; every data logic
-            is asked if `None`
-        """
-        if ctx is None:
-            return [field for dl in self.data for field in dl.get_hinted_fields(name)]
-        return [
-            field
-            for dl in ctx.unbounded_logics
-            for field in dl.get_hinted_fields(ctx.name)
-            if field in ctx.datakeys
-        ]
-
-    async def get_written_index(self, ctx: DetectorCtx) -> int:
-        """The events every serving data logic has written since `prepare()`."""
-        offsets = _collections_offset(ctx)
-        written = await gather_dict({s: s.get_value() for s in offsets})
-        collections = min((written[s] + o for s, o in offsets.items()), default=0)
-        return collections // ctx.trigger_info.collections_per_event
-
-    async def _collect_end(self, ctx: DetectorCtx, index: int | None) -> int:
-        """The event a collect publishes up to, counted since `prepare()`.
-
-        `index` if given, else in a step scan the step point `trigger()` waited
-        for, or `get_written_index` in a fly scan.
-        """
-        if index is None:
-            index = ctx.triggers or await self.get_written_index(ctx)
-        return index
-
-    async def asset_docs(
-        self, ctx: DetectorCtx, index: int | None
-    ) -> AsyncIterator[StreamAsset]:
-        """The stream assets of each streamable provider up to event `index`.
-
-        `None` collects a step scan to the end of its point, and a fly scan up to
-        `get_written_index`.
-        """
-        end = await self._collect_end(ctx, index)
-        for p in ctx.unbounded_providers:
-            if isinstance(p, StreamableDataProvider):
-                async for doc in p.make_stream_docs(end):
-                    yield doc
-
-    async def _wait_for(
-        self, ctx: DetectorCtx, start: int, end: int, divisor: int
-    ) -> AsyncIterator[WatcherUpdate[int]]:
-        """Wait until every serving data logic has written up to event `end`.
-
-        Yields the collections written since event `start`, divided by
-        `divisor`. Events are counted since `prepare()`.
-        """
-        offsets = _collections_offset(ctx)
-        # A detector with no data logic has nothing to wait for
-        if not offsets:
-            return
-        cpe = ctx.trigger_info.collections_per_event
-        target = (end - start) * cpe
-        # Until each signal reports, count it as at `start`
-        collections = dict.fromkeys(offsets, start * cpe)
-        start_time = time.monotonic()
-        async for signal, value in observe_signals_value(
-            *offsets, timeout=ctx.trigger_info.collection_timeout
-        ):
-            collections[signal] = value + offsets[signal]
-            done = min(collections.values()) - start * cpe
-            yield WatcherUpdate(
-                name=ctx.name,
-                current=done // divisor,
-                initial=0,
-                target=target // divisor,
-                unit="",
-                precision=0,
-                time_elapsed=time.monotonic() - start_time,
-            )
-            if done >= target:
-                break
-
-    async def _arm(self) -> AsyncGenerator[None, None]:
-        """Run the acquire logic's `acquire()` to its yield, when it is armed."""
-        acquisition = self.acquire.acquire() if self.acquire else _no_acquisition()
-        try:
-            await anext(acquisition)
-        except StopAsyncIteration:
-            raise RuntimeError(
-                f"{type(self.acquire).__name__}.acquire() finished without yielding "
-                "once armed"
-            ) from None
-        return acquisition
 
     @asynccontextmanager
     async def _acquiring(self, ctx: DetectorCtx) -> AsyncGenerator[None, None]:
@@ -800,63 +805,105 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
             yield
             async for _ in acquisition:
                 raise RuntimeError(
-                    f"{type(self.acquire).__name__}.acquire() must yield only once"
+                    f"{type(self._acquire).__name__}.acquire() must yield only once"
                 )
 
-    async def _prepare_trigger_logic(self, value: TriggerInfo) -> None:
-        """Set the trigger logic up for `value`, raising if it cannot do it."""
-        if value.trigger not in self.supported_triggers:
-            supported = ", ".join(sorted(t.name for t in self.supported_triggers))
-            raise ValueError(
-                f"Trigger type {value.trigger} not supported, supported types are: "
-                f"[{supported}]"
-            )
-        if not self.trigger:
-            if value.livetime or value.deadtime or value.exposures_per_collection != 1:
-                raise ValueError(
-                    "No trigger logic, so cannot set livetime or deadtime "
-                    "or exposures_per_collection"
-                )
+    async def _arm(self) -> AsyncGenerator[None, None]:
+        """Run the acquire logic's `acquire()` to its yield, when it is armed."""
+        acquisition = self._acquire.acquire() if self._acquire else _no_acquisition()
+        try:
+            await anext(acquisition)
+        except StopAsyncIteration:
+            raise RuntimeError(
+                f"{type(self._acquire).__name__}.acquire() finished without yielding "
+                "once armed"
+            ) from None
+        return acquisition
+
+    async def _wait_for(
+        self, ctx: DetectorCtx, start: int, end: int, divisor: int
+    ) -> AsyncIterator[WatcherUpdate[int]]:
+        """Wait until every serving data logic has written up to event `end`.
+
+        Yields the collections written since event `start`, divided by
+        `divisor`. Events are counted since `prepare()`.
+        """
+        offsets = _collections_offset(ctx)
+        # A detector with no data logic has nothing to wait for
+        if not offsets:
             return
-        if _trigger_logic_supported(self.trigger.prepare_exposures_per_collection):
-            # Set up even for 1, to clear a previous setting
-            await self.trigger.prepare_exposures_per_collection(
-                value.exposures_per_collection
-            )
-        elif value.exposures_per_collection != 1:
-            raise ValueError(
-                "Multiple exposures per collection not supported: the trigger "
-                "logic must implement prepare_exposures_per_collection()"
-            )
-        match value.trigger:
-            case DetectorTrigger.INTERNAL:
-                await self.trigger.prepare_internal(
-                    num=value.number_of_exposures,
-                    livetime=value.livetime,
-                    deadtime=value.deadtime,
-                )
-            case DetectorTrigger.EXTERNAL_EDGE:
-                await self.trigger.prepare_edge(
-                    num=value.number_of_exposures, livetime=value.livetime
-                )
-            case DetectorTrigger.EXTERNAL_LEVEL:
-                await self.trigger.prepare_level(num=value.number_of_exposures)
-
-    async def _resolve_collection_period(self, value: TriggerInfo) -> float:
-        # A livetime of 0 means "use whatever the detector currently has set",
-        # which a data logic sizing chunks or a buffer by the period needs to
-        # know. Reading it back is reading hardware state, so is opt-in.
-        period = value.livetime + value.deadtime
-        if (
-            value.livetime == 0.0
-            and _preserve_detector_state()
-            and self.trigger is not None
-            and _trigger_logic_supported(self.trigger.default_trigger_info)
+        cpe = ctx.collections_per_event
+        target = (end - start) * cpe
+        # Until each signal reports, count it as at `start`
+        collections = dict.fromkeys(offsets, start * cpe)
+        start_time = time.monotonic()
+        async for signal, value in observe_signals_value(
+            *offsets, timeout=ctx.collection_timeout
         ):
-            current = await self.trigger.default_trigger_info()
-            if current.livetime or current.deadtime:
-                period = current.livetime + current.deadtime
-        return value.exposures_per_collection * period
+            collections[signal] = value + offsets[signal]
+            done = min(collections.values()) - start * cpe
+            yield WatcherUpdate(
+                name=ctx.name,
+                current=done // divisor,
+                initial=0,
+                target=target // divisor,
+                unit="",
+                precision=0,
+                time_elapsed=time.monotonic() - start_time,
+            )
+            if done >= target:
+                break
+
+    async def ensure_stopped(self) -> None:
+        """Stop every data logic and the detector."""
+        await _gather_or_cancel_all(
+            [
+                *(dl.ensure_stopped() for dl in self._unbounded),
+                *([self._acquire.ensure_stopped()] if self._acquire else []),
+            ]
+        )
+
+    def get_hinted_fields(self, name: str, ctx: DetectorCtx | None = None) -> list[str]:
+        """The hinted fields of the data logics, each once.
+
+        :param name: the detector name, which prefixes every datakey, used if
+            `ctx` is `None`
+        :param ctx: the prepared context, whose serving logics are asked for
+            `ctx.name` and whose datakeys filter their fields; every data logic
+            is asked if `None`
+        """
+        if ctx is None:
+            return [
+                field for dl in self._unbounded for field in dl.get_hinted_fields(name)
+            ]
+        return [
+            field
+            for dl in ctx.unbounded_logics
+            for field in dl.get_hinted_fields(ctx.name)
+            if field in ctx.datakeys
+        ]
+
+    async def get_written_index(self, ctx: DetectorCtx) -> int:
+        """The events every serving data logic has written since `prepare()`."""
+        offsets = _collections_offset(ctx)
+        written = await gather_dict({s: s.get_value() for s in offsets})
+        collections = min((written[s] + o for s, o in offsets.items()), default=0)
+        return collections // ctx.collections_per_event
+
+    async def asset_docs(
+        self, ctx: DetectorCtx, index: int | None
+    ) -> AsyncIterator[StreamAsset]:
+        """The stream assets of each streamable provider up to event `index`.
+
+        `None` collects a step scan to the end of its point, and a fly scan up to
+        `get_written_index`.
+        """
+        if index is None:
+            index = ctx.triggers or await self.get_written_index(ctx)
+        for p in ctx.unbounded_providers:
+            if isinstance(p, StreamableDataProvider):
+                async for doc in p.make_stream_docs(index):
+                    yield doc
 
 
 class StandardDetector(
@@ -938,7 +985,7 @@ class StandardDetector(
             await self._ctx.external_acquire_gen.aclose()
 
     def __on_suppressed_datakeys(self) -> Mapping[str, DataKey]:
-        """The datakeys of the serving providers."""
+        """The datakeys of the serving providers, which replace registered signals."""
         if self._ctx is NOT_PREPARED:
             return {}
         return self._ctx.datakeys

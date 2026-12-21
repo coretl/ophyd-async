@@ -734,7 +734,6 @@ async def test_kinetix_step_scan_with_averaging_filter(
             exposures_per_collection=5,
             collections_per_event=2,
             livetime=0.05,
-            exposure_timeout=1.0,
         )
     )
 

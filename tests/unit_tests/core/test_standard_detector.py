@@ -1,5 +1,5 @@
 import asyncio
-import dataclasses
+import copy
 import re
 from collections.abc import Sequence
 from unittest.mock import ANY
@@ -645,7 +645,7 @@ async def test_collect_asset_docs_uses_trigger_observed_event(
         "det"
     )
     await det.stage()
-    await det.prepare(TriggerInfo(collections_per_event=5, exposure_timeout=0.1))
+    await det.prepare(TriggerInfo(collections_per_event=5))
 
     status = det.trigger()
     await wait_for_pending_wakeups()
@@ -661,14 +661,46 @@ async def test_collect_asset_docs_uses_trigger_observed_event(
     assert stream_datum[1]["indices"] == {"start": 0, "stop": 1}
 
 
-async def test_trigger_times_out_on_collection_timeout(tmp_path):
+class _LongExposureTriggerLogic(JustInternalTriggerLogic):
+    async def default_trigger_info(self) -> TriggerInfo:
+        return TriggerInfo(livetime=30.0)
+
+
+async def test_trigger_times_out_on_collection_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    # An explicit timeout wins over a long exposure read back from the hardware
+    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     det = DetectorLogic(
-        trigger=JustInternalTriggerLogic(), data=[StreamableOnlyDataLogic(tmp_path)]
+        trigger=_LongExposureTriggerLogic(),
+        data=[StreamableOnlyDataLogic(tmp_path)],
     ).with_device("det")
     await det.stage()
-    await det.prepare(TriggerInfo(exposure_timeout=100, collection_timeout=0.1))
+    await det.prepare(TriggerInfo(collection_timeout=0.1))
     with pytest.raises(TimeoutError):
         await det.trigger()
+
+
+async def test_collection_timeout_allows_for_hardware_livetime(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
+    # Shrink the default so a timeout ignoring the hardware would expire here
+    monkeypatch.setattr("ophyd_async.core._detector.DEFAULT_TIMEOUT", 0.05)
+    dl = StreamableOnlyDataLogic(tmp_path)
+    det = DetectorLogic(trigger=_LongExposureTriggerLogic(), data=[dl]).with_device(
+        "det"
+    )
+    await det.stage()
+    await det.prepare(TriggerInfo())
+
+    status = det.trigger()
+    await asyncio.sleep(0.1)
+    assert not status.done
+
+    await dl.collections_written.set(1)
+    await wait_for_pending_wakeups()
+    assert status.done
 
 
 async def test_one_kickoff_per_prepare(tmp_path):
@@ -922,21 +954,21 @@ async def test_detector_logic_takes_keywords_only():
         DetectorLogic(JustInternalTriggerLogic())  # type: ignore[misc]
 
 
-async def test_replaced_detector_logic_does_not_share_prepared_data(tmp_path):
-    """A copy made with dataclasses.replace has its own prepared state."""
+async def test_copied_detector_logic_does_not_share_prepared_data(tmp_path):
+    """A copy made with copy.copy has its own prepared state."""
     logic = DetectorLogic(
         trigger=JustInternalTriggerLogic(), data=[StreamableOnlyDataLogic(tmp_path)]
     )
     det = logic.with_device("det")
-    copy = dataclasses.replace(logic).with_device("copy")
+    copied = copy.copy(logic).with_device("copy")
     await det.stage()
-    await copy.stage()
+    await copied.stage()
 
     await det.prepare(TriggerInfo())
 
     assert list(await det.describe()) == ["det"]
     with pytest.raises(TransitionError, match="describe needs a successful prepare"):
-        await copy.describe()
+        await copied.describe()
 
 
 @pytest.mark.parametrize("initial_shutter_closed", [True, False])
