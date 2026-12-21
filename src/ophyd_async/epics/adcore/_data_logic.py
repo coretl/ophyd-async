@@ -21,12 +21,10 @@ from ophyd_async.core import (
     StreamResourceDataProvider,
     StreamResourceInfo,
     UnboundedDataLogic,
-    get_readable_contributions,
     merge_gathered_dicts,
     set_and_wait_for_value,
     wait_for_value,
 )
-from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.epics.core import stop_busy_record
 
 from ._io import (
@@ -40,10 +38,12 @@ from ._io import (
     NDParam,
     NDPluginBaseIO,
     NDPluginFileIO,
+    NDReadablePluginIO,
     NDROIStatIO,
     NDROIStatTSControl,
     NDStatsIO,
     NDStatsTSAcquireMode,
+    plugin_is_enabled,
 )
 from ._ndattribute import (
     NDAttributeDataType,
@@ -103,7 +103,7 @@ async def get_ndarray_shape_and_dtype(
 async def get_ndattribute_dtype_source(
     datakey_name: str,
     elements: Sequence[NDArrayBaseIO],
-    sources: Sequence[NDPluginBaseIO] = (),
+    sources: Sequence[NDReadablePluginIO] = (),
 ) -> dict[str, tuple[str, str, str]]:
     """The datakey, dtype and source of each NDAttribute stamped on a frame, by name.
 
@@ -151,51 +151,8 @@ def _device_tree(devices: Iterable[Device]) -> Iterator[Device]:
         yield from _device_tree(child for _, child in device.children())
 
 
-# The formats that put a signal in read(), rather than in configuration
-_READ_FORMATS = (
-    Format.HINTED_SIGNAL,
-    Format.UNCACHED_SIGNAL,
-    Format.HINTED_UNCACHED_SIGNAL,
-)
-
-
-def _read_signals(device: Device) -> Iterator[SignalR]:
-    """The signals a device registers to be read, down its readable children."""
-    for entry in get_readable_contributions(device):
-        match entry:
-            case (child, Format.CHILD):
-                yield from _read_signals(child)
-            case (signal, format) if format in _READ_FORMATS:
-                yield signal
-            case _:
-                pass
-
-
-async def published_params(plugin: NDPluginBaseIO) -> list[NDParam]:
-    """The enabled params of an enabled plugin whose signal it registers to be read.
-
-    These are what `ADHDFDataLogic` writes as NDAttributes and the time series
-    data logic publishes.
-    """
-    enabled, params = await asyncio.gather(
-        plugin_is_enabled(plugin), plugin.get_enabled_params()
-    )
-    read = set(_read_signals(plugin))
-    return [param for param in params or () if enabled and param.signal in read]
-
-
-async def plugin_is_enabled(plugin: NDPluginBaseIO) -> bool:
-    """Whether a plugin is switched on, so is receiving NDArrays.
-
-    The nearest thing to "is this plugin in the chain": a plugin with callbacks
-    disabled certainly is not, though an enabled one may still have its
-    `nd_array_port` pointed somewhere else.
-    """
-    return await plugin.enable_callbacks.get_value() is EnableDisable.ENABLE
-
-
 async def _write_ndattribute_dtype_source(
-    source: NDPluginBaseIO,
+    source: NDReadablePluginIO,
 ) -> dict[str, tuple[str, str]]:
     ndattributes = [
         NDAttributeParam(
@@ -204,7 +161,7 @@ async def _write_ndattribute_dtype_source(
             datatype=NDAttributeDataType.DOUBLE,
             addr=param.addr,
         )
-        for param in await published_params(source)
+        for param in source.get_published_nd_params()
     ]
     xml = ndattributes_to_xml(ndattributes)
     capacity = await source.nd_attributes_file_nelm.get_value()
@@ -318,7 +275,7 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
     writer: NDFileHDF5IO
     driver: NDArrayBaseIO | None = None
     plugins: Sequence[NDPluginBaseIO] = ()
-    ndattribute_sources: Sequence[NDPluginBaseIO] = ()
+    ndattribute_sources: Sequence[NDReadablePluginIO] = ()
     datakey_suffix: str = ""
     hinted: bool = True
     #: False sits out the scans of a stage if the plugin is off at the first
@@ -576,7 +533,7 @@ class TimeSeriesDataLogic(BoundedDataLogic[EventPageDataProvider]):
         flush_period: float,
     ) -> EventPageDataProvider | None:
         # The buffer is sized by count, not rate, so neither period is used
-        params = await published_params(self.plugin)
+        params = self.plugin.get_published_nd_params()
         arrays = {
             param.signal.name: param.ts_signal
             for param in params
@@ -724,7 +681,7 @@ class ADDataFactory:
         | None = None,
         hinted: bool = True,
         always_enable: bool = False,
-        ndattribute_sources: Sequence[NDPluginBaseIO] = (),
+        ndattribute_sources: Sequence[NDReadablePluginIO] = (),
         calculate_chunking: bool = True,
         max_chunk_bytes: int = _MAX_CHUNK_BYTES,
     ) -> "ADDataFactory":

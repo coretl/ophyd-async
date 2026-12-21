@@ -1155,6 +1155,26 @@ async def test_a_replacement_of_a_different_dtype_is_a_duplicate_datakey():
         await sr.describe()
 
 
+async def test_a_switched_off_name_is_dropped_from_the_configuration():
+    sr = _Suppressing("sr")
+    sr.pair = pair = _Pair()
+    sr.config = config = soft_signal_rw(int, 4)
+    pair.child_config = child_config = soft_signal_rw(int, 5)
+    sr.set_readable_format(config, Format.CONFIG_SIGNAL)
+    sr.set_readable_format(pair, Format.CHILD)
+    pair.set_readable_format(child_config, Format.CONFIG_SIGNAL)
+    sr.set_name("sr")
+    await sr.connect(mock=True)
+    names = {"sr-config", "sr-pair-child_config"}
+    sr.suppressed = dict.fromkeys(names)
+
+    assert set(await sr.describe_configuration()) == set()
+    assert set(await sr.read_configuration()) == set()
+    sr.suppressed = {}
+    assert set(await sr.describe_configuration()) == names
+    assert set(await sr.read_configuration()) == names
+
+
 async def test_a_switched_off_signal_is_not_even_described():
     sr = await _suppressing({"sr-sig": None})
     sig = sr.sig  # pyright: ignore[reportAttributeAccessIssue]

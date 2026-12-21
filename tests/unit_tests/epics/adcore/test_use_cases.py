@@ -962,20 +962,22 @@ def _fly(
 
 
 async def _superset_detector(
-    path_provider: StaticPathProvider, always_enable: bool = False
+    path_provider: StaticPathProvider,
+    always_enable: bool = False,
+    time_series: bool = True,
 ):
     """Use case 6: the readables, time series and HDF NDAttributes of one stats
     plugin, with its basic statistics switched on."""
     stats = adcore.NDStatsIO("PREFIX:STAT:")
-    async with init_devices(mock=True):
-        det = adsimdetector.SimDetector(
-            "PREFIX:",
-            adcore.ADDataFactory.hdf(
-                path_provider, always_enable=always_enable, ndattribute_sources=[stats]
-            ),
-            adcore.ADDataFactory.time_series(stats),
-            plugins={"stats": stats},
+    factories = [
+        adcore.ADDataFactory.hdf(
+            path_provider, always_enable=always_enable, ndattribute_sources=[stats]
         )
+    ]
+    if time_series:
+        factories.append(adcore.ADDataFactory.time_series(stats))
+    async with init_devices(mock=True):
+        det = adsimdetector.SimDetector("PREFIX:", *factories, plugins={"stats": stats})
     _switch_stats(stats, on=True)
     set_mock_value(stats.nd_attributes_file_nelm, 2048)
     set_mock_value(det.driver.array_size_x, 1024)
@@ -1242,10 +1244,10 @@ async def test_readable_with_no_data_logic_is_read_once_per_event(cpe: int):
         (EnableDisable.ENABLE, False, False),
     ],
 )
-async def test_stats_scalar_follows_its_switches_at_first_prepare(
+async def test_stats_scalar_follows_its_switches_at_stage(
     enabled: EnableDisable, computed: bool, published: bool
 ):
-    """The switches at the first prepare() decide which scalars are read."""
+    """The switches at stage() decide which scalars are read."""
     stat = adcore.NDStatsIO("PREFIX:STATS:")
     async with init_devices(mock=True):
         det = adsimdetector.SimDetector("PREFIX:", plugins={"stats": stat}, name="det")
@@ -1262,39 +1264,59 @@ async def test_stats_scalar_follows_its_switches_at_first_prepare(
     await det.unstage()
 
 
-@pytest.mark.parametrize(
-    "changed",
-    [
-        lambda stat: set_mock_value(stat.compute_statistics, False),
-        lambda stat: set_mock_value(stat.enable_callbacks, EnableDisable.DISABLE),
-    ],
-    ids=["compute", "callbacks"],
-)
-async def test_prepare_raises_for_a_switch_changed_since_the_first_prepare(changed):
-    stat = adcore.NDStatsIO("PREFIX:STATS:")
+async def test_a_disabled_roi_plugin_leaves_its_config_out_until_staged_enabled():
+    roi = adcore.NDROIIO("PREFIX:ROI:")
     async with init_devices(mock=True):
-        det = adsimdetector.SimDetector("PREFIX:", plugins={"stats": stat}, name="det")
-    _switch_stats(stat, on=True)
+        det = adsimdetector.SimDetector("PREFIX:", plugins={"roi": roi}, name="det")
+    set_mock_value(roi.enable_callbacks, EnableDisable.DISABLE)
+
     await det.stage()
-    await det.prepare(TriggerInfo())
-    await det.trigger()
-    changed(stat)
-
-    with pytest.raises(
-        RuntimeError, match=r"changed since the first prepare.*det-stats-total"
-    ):
-        await det.prepare(TriggerInfo())
-
-    # Staging again takes the new value, and nothing was written to the PV
+    assert "det-roi-min_x" not in await det.describe_configuration()
+    assert "det-roi-min_x" not in await det.read_configuration()
     await det.unstage()
+
+    set_mock_value(roi.enable_callbacks, EnableDisable.ENABLE)
     await det.stage()
-    await det.prepare(TriggerInfo())
+    assert "det-roi-min_x" in await det.describe_configuration()
+    assert "det-roi-min_x" in await det.read_configuration()
+    await det.unstage()
+
+
+@pytest.mark.parametrize("hdf_enabled", [False, True])
+@pytest.mark.parametrize("compute_centroid", [False, True])
+async def test_the_centroid_is_published_only_if_computed_at_stage(
+    static_path_provider: StaticPathProvider,
+    compute_centroid: bool,
+    hdf_enabled: bool,
+):
+    """Described, hinted, and read or stamped as an NDAttribute, only if computed."""
+    det = await _superset_detector(static_path_provider, time_series=False)
+    stats = det.get_plugin("stats", adcore.NDStatsIO)
+    stats.set_readable_format(stats.centroid_x, Format.HINTED_UNCACHED_SIGNAL)
+    set_mock_value(stats.compute_centroid, compute_centroid)
+    hdf = det.get_plugin("hdf", adcore.NDFileHDF5IO)
+    set_mock_value(
+        hdf.enable_callbacks,
+        EnableDisable.ENABLE if hdf_enabled else EnableDisable.DISABLE,
+    )
+    await det.stage()
+    callback_on_mock_put(
+        det.driver.acquire, lambda v: set_mock_value(hdf.num_captured, 1)
+    )
     await det.trigger()
-    assert "det-stats-total" not in await det.read()
-    get_mock_put(stat.compute_statistics).assert_not_called()
+
+    centroid = "det-stats-centroid_x"
+    assert (centroid in await det.describe()) is compute_centroid
+    assert (centroid in det.hints.get("fields", [])) is compute_centroid
+    if hdf_enabled:
+        ndattributes = await stats.nd_attributes_file.get_value()
+        assert (f'name="{centroid}"' in ndattributes) is compute_centroid
+    else:
+        assert (centroid in await det.read()) is compute_centroid
+    await det.unstage()
 
 
-async def test_retry_after_hidden_set_change_is_a_fresh_first_prepare():
+async def test_restaging_after_a_switch_change_takes_the_new_switches():
     stat = adcore.NDStatsIO("PREFIX:STATS:")
     async with init_devices(mock=True):
         det = adsimdetector.SimDetector("PREFIX:", plugins={"stats": stat}, name="det")
@@ -1303,14 +1325,15 @@ async def test_retry_after_hidden_set_change_is_a_fresh_first_prepare():
     await det.prepare(TriggerInfo())
     await det.trigger()
     set_mock_value(stat.compute_statistics, False)
+    assert "det-stats-total" in await det.read()
 
-    with pytest.raises(RuntimeError, match=r"changed since the first prepare"):
-        await det.prepare(TriggerInfo())
-    # The failed prepare() needs unstage(), and the restaged retry is a first
-    # prepare that takes the changed value as its new baseline
     await det.unstage()
     await det.stage()
     await det.prepare(TriggerInfo())
+    await det.trigger()
+
+    assert "det-stats-total" not in await det.read()
+    get_mock_put(stat.compute_statistics).assert_not_called()
 
 
 @pytest.mark.parametrize("exposures_per_collection", [1, 2])
@@ -1407,8 +1430,7 @@ def _roi_array_description(roi: adcore.NDROIIO):
 
 
 # Neither stats plugin is a plugins= entry: each is registered on its own ROI,
-# so the suppress logic must walk the readable tree to hide roi2's switched-off
-# total
+# which stages it, so roi2's switched-off total is hidden
 @pytest.mark.parametrize("roi2_computes_stats", [True, False])
 async def test_uc8_2_rois_each_with_stats_and_hdf(
     RE: RunEngine, tmp_path, roi2_computes_stats: bool
@@ -1669,22 +1691,6 @@ async def test_uc9_a_roistat_channel_renamed_after_stage_is_renamed_at_the_next(
     assert roistat.channels[3].total.name == "det-roistat-Infrared-total"
 
 
-async def test_uc9_prepare_raises_for_a_roistat_channel_used_since_the_first(
-    tmp_path,
-):
-    det, roistat, _ = await _roistat_detector(tmp_path, False)
-    set_mock_value(roistat.channels[3].use, False)
-    await det.stage()
-    await det.prepare(TriggerInfo())
-    await det.trigger()
-    set_mock_value(roistat.channels[3].use, True)
-
-    with pytest.raises(
-        RuntimeError, match=r"changed since the first prepare.*det-roistat-Red-total"
-    ):
-        await det.prepare(TriggerInfo())
-
-
 # Use case 10: the time series of an ROIStat plugin, for a detector that writes no
 # file. Each used channel publishes one array per statistic with a read format,
 # named after the scalar its channel already reads, which it suppresses.
@@ -1867,12 +1873,12 @@ async def test_uc10_prepare_raises_for_a_scan_longer_than_the_roistat_buffer(
     "enable_callbacks,used,serves",
     [
         (EnableDisable.ENABLE, True, True),
-        # Off at the first prepare(): the time series sits out, and the scalars go
+        # Off at stage(): the time series sits out, and the scalars go
         (EnableDisable.DISABLE, True, False),
         (EnableDisable.ENABLE, False, False),
     ],
 )
-async def test_uc10_roistat_time_series_follows_the_switches_at_first_prepare(
+async def test_uc10_roistat_time_series_follows_the_switches_at_stage(
     enable_callbacks: EnableDisable, used: bool, serves: bool
 ):
     det, roistat = await _roistat_time_series_detector()

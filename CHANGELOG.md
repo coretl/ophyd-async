@@ -22,7 +22,7 @@
 - `setup_ndstats_sum` is removed: list the stats plugin in `ADDataFactory.hdf(ndattribute_sources=)` instead. Each `NDStatsIO` statistic is named after its scalar signal wherever it appears, so `det-sum` is now `det-stats-total`.
 - The datakey of an NDAttribute from the user's XML is its name prefixed by the image's datakey, so `sample-temp` stamped with the `det` image is now `det-sample-temp`. The HDF dataset keeps the attribute's name.
 - `AreaDetector` registers every plugin as a `CHILD` readable, so their read, configuration and hinted signals appear in the detector's `read()`, `read_configuration()` and `hints`. Opt a plugin out with `set_readable_format(plugin, None)`.
-- `AreaDetector` leaves out of `read()`, `describe()` and `hints` the signals of a plugin or statistic switched off at the first `prepare()` after `stage()`, and a later `prepare()` raises if those switches have changed.
+- `NDStatsIO`, `NDROIStatIO` and `NDROIIO` read their switches at `stage()` and, until `unstage()`, leave out of `read()`, `describe()`, `hints`, `read_configuration()` and `describe_configuration()` the signals of the statistics they do not compute, all of them while disabled.
 - `NDROIStatIO.stage()` names each channel `<plugin name>-<Name PV>`, which changes the datakey of every ROI stat signal. Unused channels are left out of `read()`, `describe()` and `hints`.
 - `adcore.prepare_filter` sets `enable_filter` to False for a single exposure.
 - A flyer cannot be prepared again until its fly (or a detector's `trigger()`) has completed.
@@ -71,9 +71,9 @@ These names are removed with no deprecation period:
 - `BoundedDataLogic`, `UnboundedDataLogic`, `DetectorLogic`, `DataProvider`, `PageableDataProvider` and `EventPageDataProvider` in `ophyd_async.core`. A detector whose providers make event pages publishes them from `collect_pages()`.
 - `TriggerInfo.flush_period`, the seconds between flushes of the data being written. `ADHDFDataLogic` sizes its HDF chunks from it (#1309).
 - A `StandardDetector` with no data logic can be kicked off.
-- `DetectorSuppressLogic`, set as `DetectorLogic.suppress`, names the readables a detector's data hides.
 - `adcore.TimeSeriesDataLogic` and `ADDataFactory.time_series(plugin)` publish the time series of an `NDPluginStats` or `NDPluginROIStat` as event pages, for an areaDetector that writes no file.
-- `NDParam`, `NDPluginBaseIO.get_enabled_params()`, `NDStatsIO.ts_plugin`, `NDROIStatTSControl`, the `ts_*` time series signals of `NDStatsIO` and `NDROIStatNIO`, and `NDROIStatNIO.net`.
+- `NDParam`, `NDStatsIO.ts_plugin`, `NDROIStatTSControl`, the `ts_*` time series signals of `NDStatsIO` and `NDROIStatNIO`, and `NDROIStatNIO.net`.
+- `adcore.NDReadablePluginIO`, the base of `NDROIIO`, `NDStatsIO` and `NDROIStatIO`, which hides at `stage()` what its switches have off. It has `get_nd_params()` and `get_published_nd_params()`.
 
 ### Deprecated
 

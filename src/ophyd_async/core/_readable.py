@@ -292,7 +292,10 @@ class StandardReadable(
     async def __on_describe_configuration(self) -> dict[str, DataKey]:
         """What the registered children contribute to `describe_configuration()`."""
         coros = []
+        switched_off = _switched_off_names(self._suppressed_datakeys())
         for entry in get_readable_contributions(self):
+            if _is_switched_off(entry, switched_off):
+                continue
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncConfigurable):
@@ -306,12 +309,16 @@ class StandardReadable(
                     | Format.HINTED_UNCACHED_SIGNAL,
                 ):
                     pass
-        return await merge_gathered_dicts(coros)
+        config = await merge_gathered_dicts(coros)
+        return {k: v for k, v in config.items() if k not in switched_off}
 
     async def __on_read_configuration(self) -> dict[str, Reading]:
         """What the registered children contribute to `read_configuration()`."""
         coros = []
+        switched_off = _switched_off_names(self._suppressed_datakeys())
         for entry in get_readable_contributions(self):
+            if _is_switched_off(entry, switched_off):
+                continue
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncConfigurable):
@@ -325,7 +332,8 @@ class StandardReadable(
                     | Format.HINTED_UNCACHED_SIGNAL,
                 ):
                     pass
-        return await merge_gathered_dicts(coros)
+        config = await merge_gathered_dicts(coros)
+        return {k: v for k, v in config.items() if k not in switched_off}
 
     def _suppressed_datakeys(self) -> dict[str, DataKey | None]:
         return merge_dicts(func() for func in self._suppressed_datakeys_funcs)

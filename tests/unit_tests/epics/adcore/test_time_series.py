@@ -108,15 +108,7 @@ async def test_every_time_series_can_be_published(stats: adcore.NDStatsIO):
         and attr != "ts_timestamp"
         and hints[attr] == SignalR[Array1D[np.float64]]
     }
-    # Compute every group and give every scalar a read format
-    set_mock_value(stats.compute_centroid, True)
-    for attr, scalar in stats.children():
-        if f"ts_{attr}" in dict(stats.children()):
-            stats.set_readable_format(scalar, Format.UNCACHED_SIGNAL)
-
-    params = await stats.get_enabled_params()
-
-    assert arrays == {param.ts_signal for param in params}
+    assert arrays == {param.ts_signal for param in stats.get_nd_params()}
 
 
 @pytest.mark.parametrize("reset_late", [False, True])
@@ -199,6 +191,8 @@ async def test_publishes_what_the_switches_leave_on(
     set_mock_value(stats.enable_callbacks, plugin_enabled)
     set_mock_value(stats.compute_statistics, compute_statistics)
     set_mock_value(stats.compute_centroid, compute_centroid)
+    # The detector stages its plugins, which takes their switches
+    await stats.stage()
     logic = TimeSeriesDataLogic(stats)
 
     made = await logic.start_provider("det", [], 5, 1, 0.1, 0)
@@ -290,7 +284,7 @@ class _FillStatsAcquireLogic(DetectorAcquireLogic):
         self.times = times
 
     async def acquire(self):
-        for param in await self.stats.get_enabled_params():
+        for param in self.stats.get_nd_params():
             assert param.ts_signal is not None
             set_mock_value(param.ts_signal, self.values)
         set_mock_value(self.stats.ts_timestamp, self.times)

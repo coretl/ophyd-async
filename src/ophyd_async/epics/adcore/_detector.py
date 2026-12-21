@@ -1,6 +1,4 @@
-import asyncio
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 from functools import cached_property
 from typing import Generic
 
@@ -8,18 +6,15 @@ from ophyd_async.core import (
     BoundedDataLogic,
     DetectorAcquireLogic,
     DetectorLogic,
-    DetectorSuppressLogic,
     DetectorTriggerLogic,
-    Device,
     SignalR,
     StandardDetector,
     UnboundedDataLogic,
-    get_readable_contributions,
 )
 from ophyd_async.core import StandardReadableFormat as Format
 
 from ._acquire_logic import ADContAcqAcquireLogic
-from ._data_logic import ADDataFactory, _read_signals, plugin_is_enabled
+from ._data_logic import ADDataFactory
 from ._io import (
     ADBaseIO,
     ADBaseIOT,
@@ -29,48 +24,6 @@ from ._io import (
     NDProcessIO,
 )
 from ._trigger_logic import ADContAcqTriggerLogic
-
-
-def _readable_plugins(device: Device) -> Iterator[NDPluginBaseIO]:
-    """The plugins registered as CHILD readables, down the readable tree."""
-    for entry in get_readable_contributions(device):
-        match entry:
-            case (child, Format.CHILD):
-                if isinstance(child, NDPluginBaseIO):
-                    yield child
-                yield from _readable_plugins(child)
-            case _:
-                pass
-
-
-@dataclass(frozen=True)
-class _PluginSuppressLogic(DetectorSuppressLogic):
-    """Hides the read signals of each readable plugin that its switches have off.
-
-    :param detector: the top of the readable tree that holds the plugins to ask
-    """
-
-    detector: Device
-
-    async def hidden_datakeys(self) -> set[str]:
-        plugins = set(_readable_plugins(self.detector))
-        hidden = await asyncio.gather(*(_hidden(plugin) for plugin in plugins))
-        return set().union(*hidden)
-
-
-async def _hidden(plugin: NDPluginBaseIO) -> set[str]:
-    """All the read signals of a disabled plugin, else those not enabled."""
-    enabled, params = await asyncio.gather(
-        plugin_is_enabled(plugin), plugin.get_enabled_params()
-    )
-    read = {signal.name for signal in _read_signals(plugin)}
-    if not enabled:
-        hidden = read
-    elif params is None:
-        hidden = set()
-    else:
-        hidden = read - {param.signal.name for param in params}
-    return hidden
 
 
 class AreaDetector(StandardDetector, Generic[ADBaseIOT]):
@@ -147,7 +100,6 @@ class AreaDetector(StandardDetector, Generic[ADBaseIOT]):
             trigger=self._trigger_logic,
             acquire=self._acquire_logic,
             data=self._data_logics,
-            suppress=_PluginSuppressLogic(self),
         )
 
     def get_plugin(

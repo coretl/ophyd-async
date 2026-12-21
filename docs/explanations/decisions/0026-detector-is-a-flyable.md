@@ -82,7 +82,8 @@ datakey name to the `DataKey` that replaces it. The registered signal with that 
 left out, even if it is registered on a child `StandardReadable`.
 
 A subclass can also map a name to `None`. That signal is switched off: it is left out of
-`read()` and `describe()`, and loses its hint, because nothing replaces it.
+`read()`, `describe()`, `read_configuration()` and `describe_configuration()`, and
+loses its hint, because nothing replaces it.
 
 A bounded data logic leaves out the datakeys the unbounded ones make, and sits the scan
 out if that is all of them ([ADR 0025](0025-bounded-data-logic-tier.md)). So a detector
@@ -90,13 +91,18 @@ can carry both kinds of logic without making both kinds of data. For example, a 
 total that the HDF writer stores as an NDAttribute is not also read from the plugin's
 time series.
 
-### The detector asks its logic which readables the data hides
+### A readable switches off its own signals, at `stage()`
 
-`DetectorLogic.suppress`, a `DetectorSuppressLogic`, names the registered readables that
-the detector's data hides, and the detector switches them off. It is asked at the first
-`prepare()` of a stage, and the answer is kept in the context, so the frozen logic holds
-no state. Each later `prepare()` asks again and raises if the answer differs. It raises
-before anything is written, so a run is never split part way.
+The detector does not decide which of its readables are switched off. The readable that
+owns the switches does, as only it knows what they gate: an areaDetector readable plugin
+reads its switches and maps the signals they gate to `None`
+([ADR 0028](0028-areadetector-statistic-names.md)). `stage()` is the only verb that
+reaches a readable child, and the detector stages them all before its first `prepare()`,
+so every `prepare()` of the stage sees the same set. The detector logic and its
+context hold none of it, and a plugin used on its own hides the same signals.
+
+A switch changed during the stage takes effect at the next `stage()`, as
+[ADR 0028](0028-areadetector-statistic-names.md) explains.
 
 ### The detector flies with one `fly()` generator
 
