@@ -50,11 +50,9 @@ A `livetime` of 0 means "whatever is set on the detector". If
 hardware holds them. This is opt-in for the same reason as the implicit prepare in
 `trigger()`: it reads hardware state.
 
-### The HDF writer sizes a chunk to one flush period
+### The HDF writer sizes a chunk from the flush period
 
-A chunk holds the frames written in one flush period, so a slow detector writes small
-chunks and a fast one packs many frames in each. If the period or the flush period is 0,
-the writer keeps the chunk size set on the IOC.
+See [ADR 0027](0027-flushing-makes-collected-data-readable.md).
 
 ### A provider carries over to the next `prepare()`
 
@@ -92,7 +90,7 @@ An object fills only the role it is passed as, even if its class could fill anot
 
 - Out-of-tree data logics must be rewritten onto `start_provider`. There is no shim.
 - When a plan leaves `livetime` at 0, the HDF chunk is sized from the deadtime alone, or
-  from the IOC's chunk size if the deadtime is 0 too. A trigger logic that implements
+  is 1 frame if the deadtime is 0 too. A trigger logic that implements
   `default_trigger_info()` avoids this when `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES`.
 - The areaDetector file writers gain `always_enable`. With `False`, the default, the
   writer sits out a stage whose first `prepare()` finds its plugin switched off. With

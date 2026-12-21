@@ -19,6 +19,9 @@
 - `TriggerInfo.number_of_events` must be positive.
 - `adcore.ADWriterFactory` factories take `always_enable`, default `False`: a plugin whose `EnableCallbacks` is off at the first `prepare()` sits out until the next `stage()`. Pass `always_enable=True` to keep the HDF writer always on.
 - A flyer cannot be prepared again until its fly (or a detector's `trigger()`) has completed.
+- `adcore.ADHDFDataLogic` sets `NumFramesChunks`, `NumFramesFlush` and `NDAttributeChunk`, with 1 frame per chunk by default (see ADR 0027): an IOC with tuned values keeps them only with `calculate_chunking=False`.
+- A detector with an NDCodec plugin upstream of its HDF writer must pass `calculate_chunking=False` to `ADHDFDataLogic`, and set the IOC to 1 frame per chunk.
+- `PandaHDFDataLogic` writes 0.1 s instead of 0 to `DATA:FLUSH_PERIOD` when `TriggerInfo.flush_period` is 0.
 
 ### Migrating detectors
 

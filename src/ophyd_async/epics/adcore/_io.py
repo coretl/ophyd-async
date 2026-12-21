@@ -530,6 +530,7 @@ class NDFileHDF5IO(NDPluginFileIO):
     num_frames_flush: A[SignalRW[int], PvSuffix.rbv("NumFramesFlush")]
     xml_file_name: A[SignalRW[str], PvSuffix.rbv("XMLFileName")]
     num_frames_chunks: A[SignalRW[int], PvSuffix.rbv("NumFramesChunks")]
+    nd_attribute_chunk: A[SignalRW[int], PvSuffix.rbv("NDAttributeChunk")]
     chunk_size_auto: A[SignalRW[bool], PvSuffix.rbv("ChunkSizeAuto")]
 
     # Compression options
