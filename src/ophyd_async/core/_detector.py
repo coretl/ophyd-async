@@ -1385,8 +1385,9 @@ class StandardDetector(
     ) -> tuple[set[DetectorTrigger], float | None]:
         """Get supported trigger types and deadtime for the detector.
 
-        The trigger logic is given the value of every signal this detector
-        reports as configuration.
+        The trigger logic is given the value of every signal the detector reports as
+        configuration, so a signal that affects deadtime must be registered as
+        `CONFIG_SIGNAL`.
 
         :param settings: Optional settings to use when getting configuration values
         :return: Tuple of supported trigger types and deadtime in seconds
