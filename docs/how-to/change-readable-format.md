@@ -59,8 +59,18 @@ register any other statistic you want:
 det.set_readable_format(det.stats.sigma, Format.UNCACHED_SIGNAL)
 ```
 
-A plugin whose switches are off is left out. Data from a [](#DetectorDataLogic) is added
-on top, so a detector can write a file and report a plugin scalar in a step scan.
+A plugin reads its switches at `stage()` and, until `unstage()`, leaves out the signals
+they have off, even if they have a read format. For the stats plugin:
+
+- With `EnableCallbacks` off, `det.stats` contributes nothing: no `read()`, `describe()`,
+  `hints` or configuration.
+- With `ComputeCentroid` off, `centroid_x`, `centroid_y`, `sigma_x`, `sigma_y` and
+  `sigma_xy` are left out, while `total` and the other basic statistics are still read.
+- With `ComputeStatistics` off, the basic statistics (`total`, `min_value`, `sigma`, ...)
+  are left out instead.
+
+Data from a [](#DetectorDataLogic) is added on top, so a detector can write a file and
+report a plugin scalar in a step scan.
 
 ```{seealso}
 [](./store-and-retrieve.md) to save formats with signal values and load them back, and
