@@ -33,7 +33,11 @@ from pydantic import Field, PositiveInt, model_validator
 
 from ._data_providers import DataProvider, StreamableDataProvider
 from ._flyable import KICKED_OFF, NOT_PREPARED, FlyableLogic, StandardFlyable
-from ._readable import StandardReadable, StandardReadableFormat, _config_signals
+from ._readable import (
+    StandardReadable,
+    StandardReadableFormat,
+    walk_readable_formats,
+)
 from ._settings import Settings
 from ._signal import SignalDict, SignalR, SignalRW, observe_signals_value
 from ._standard_base import TransitionError, _State
@@ -1079,7 +1083,10 @@ class StandardDetector(
         if self.logic.supports_deadtime:
             config_values = SignalDict()
             to_read: list[SignalR] = []
-            for sig in set(_config_signals(self)):
+            config_signals = walk_readable_formats(
+                self, [StandardReadableFormat.CONFIG_SIGNAL]
+            )
+            for sig in config_signals:
                 if settings and sig in settings:
                     # Use value from settings if it is in there
                     # cast to a SignalRW because settings can only contain those
