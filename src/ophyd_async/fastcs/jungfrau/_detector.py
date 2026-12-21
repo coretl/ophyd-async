@@ -25,13 +25,10 @@ class JungfrauDetector(StandardDetector):
         hdf_suffix: str,
         name="",
     ):
-        # Need to do this first so the bit depth signal exists for the TriggerLogic
-        # once FastCS Jungfrau
-        # has top level 'detector' and 'odin', after which, follow
+        # Once FastCS Jungfrau has top level 'detector' and 'odin', follow
         # EigerDetector as an example of correct structure
         drv_connector = fastcs_connector(prefix + drv_suffix)
         self.detector = JungfrauDriverIO(connector=drv_connector)
-        drv_connector.create_children_from_annotations(self.detector)
         self.odin = odin.OdinIO(connector=fastcs_connector(prefix + hdf_suffix))
         self.acquisition_type = soft_signal_rw(
             AcquisitionType, AcquisitionType.STANDARD

@@ -23,8 +23,7 @@ class HDFPanda(CommonPandaBlocks, StandardDetector):
         name: str = "",
     ):
         error_hint = f"Is PandABlocks-ioc at least version {MINIMUM_PANDA_IOC}?"
-        # This has to be first so we make self.pcap
-        connector = fastcs_connector(prefix, self, error_hint)
+        connector = fastcs_connector(prefix, error_hint=error_hint)
         self._path_provider = path_provider
         super().__init__(name=name, connector=connector)
 
