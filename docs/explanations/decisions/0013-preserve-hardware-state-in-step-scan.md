@@ -6,7 +6,7 @@ Date: 2026-03-06
 
 Accepted
 
-Partly superseded by [ADR 0029](0029-preserve-detector-state-by-default.md), which makes it the default
+Partly superseded by [ADR 0030](0030-preserve-detector-state-by-default.md), which makes it the default
 
 ## Context
 

@@ -1,4 +1,4 @@
-# 29. Preserve detector state by default
+# 30. Preserve detector state by default
 
 Date: 2026-12-21
 
@@ -28,7 +28,7 @@ rejected because back to back fly scans need to avoid the noise and time of sett
 
 `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE` defaults to `YES`. Setting it to anything else, such as `NO`,
 restores the `TriggerInfo()` default of ADR 0013. The same variable governs the `livetime` of 0 case
-in `prepare()`, which reads the real period back with `default_trigger_info()`.
+in `prepare()` ([ADR 0025](0025-data-logics-start-providers.md)), which reads the real period back with `default_trigger_info()`.
 
 Plans that need a known `num_images` set `livetime`, `deadtime` and `collections_per_event`
 themselves, either by preparing the detector or by wrapping the stock plan, and may reset the
