@@ -127,6 +127,7 @@ the signal and it appears in `read()` alongside whatever the file writer produce
 ```python
 from ophyd_async.core import StandardReadableFormat as Format
 
+stats = adcore.NDStatsIO("PREFIX:STATS:")
 det = adaravis.AravisDetector(
     prefix, adcore.ADWriterFactory.hdf(path_provider), plugins={"stats": stats}
 )
