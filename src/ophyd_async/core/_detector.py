@@ -913,7 +913,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
                     "change what it makes"
                 )
         # TODO: delete this check if the run bundler learns to collect both from
-        # one device (bluesky/bluesky#2111), with the prepare() override. See ADR 0026.
+        # one device (bluesky/bluesky#2111), with the prepare() override. See ADR 0028.
         # The bundler picks the collect verb from the static type, so a mix drops pages
         if all(self.produces(ctx)):
             pageable = await merge_gathered_dicts(
@@ -1289,7 +1289,7 @@ class StandardDetector(
         (`WritesStreamAssets` vs `EventPageCollectable`) see exactly one of them.
         """
         # TODO: delete this override once the run bundler picks the collect verb
-        # from what a device produced (bluesky/bluesky#2111). See ADR 0026.
+        # from what a device produced (bluesky/bluesky#2111). See ADR 0028.
         status = super().prepare(value)
         # Added first, so it runs before whoever waits on the status
         status.add_callback(self._bind_collect_verb)

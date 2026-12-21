@@ -6,7 +6,7 @@ Date: 2026-10-30
 
 Accepted
 
-Partly superseded by [ADR 0028](0028-areadetector-statistic-names.md), under which
+Partly superseded by [ADR 0029](0029-areadetector-statistic-names.md), under which
 `AreaDetector` registers every plugin.
 
 ## Context

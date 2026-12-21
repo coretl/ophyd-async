@@ -1,4 +1,4 @@
-# 28. One name per areaDetector statistic, chosen by the plugin's switches
+# 29. One name per areaDetector statistic, chosen by the plugin's switches
 
 Date: 2026-11-03
 
@@ -13,7 +13,7 @@ three ways:
 
 - the scalar signal, read once per event when the plugin is registered as a readable,
 - its time series, read back from the plugin's buffer by the bounded tier of
-  [ADR 0025](0025-bounded-data-logic-tier.md),
+  [ADR 0028](0028-bounded-data-logic-tier.md),
 - an NDAttribute that the HDF writer puts in the file.
 
 [ADR 0026](0026-detector-is-a-flyable.md) lets the data a detector makes replace a
@@ -55,8 +55,8 @@ Switches in Python could only disagree with them.
   and each distinct switch are read once, together.
 - A readable plugin (`NDStatsIO`, `NDROIStatIO`, `NDROIIO`) reads its switches at
   `stage()` and, until `unstage()`, hides what they gate. While it is disabled that is
-  every signal it registers, configuration included, as it then produces nothing
-  ([ADR 0026](0026-detector-is-a-flyable.md)). Otherwise it is the signals of the params
+  every signal it registers, configuration included, as it then produces nothing.
+  Otherwise it is the signals of the params
   it does not compute. A stats plugin registered under an ROI plugin is staged by it, so
   nothing has to find it.
 - `NDReadablePluginIO.get_published_nd_params()` returns the params whose signal the
@@ -72,6 +72,23 @@ Switches in Python could only disagree with them.
   have nothing to hide.
 
 Only the plugin registered as a readable hints a statistic, whichever way serves it.
+
+### A readable switches off its own signals, at `stage()`
+
+[ADR 0026](0026-detector-is-a-flyable.md) lets a `StandardReadable` subclass map a
+registered signal's name to the `DataKey` that replaces it. A subclass can also map a name
+to `None`. That signal is switched off: it is left out of `read()`, `describe()`,
+`read_configuration()` and `describe_configuration()`, and loses its hint, because nothing
+replaces it.
+
+The detector does not decide which of its readables are switched off. The readable that
+owns the switches does, as only it knows what they gate: an areaDetector readable plugin
+reads its switches and maps the signals they gate to `None`. `stage()` is the only verb
+that reaches a readable child, and the detector stages them all before its first
+`prepare()`, so every `prepare()` of the stage sees the same set. The detector logic and
+its context hold none of it, and a plugin used on its own hides the same signals. So a
+failed `prepare()`, which needs `unstage()` and `stage()`, asks for the hidden readables
+afresh.
 
 ### A logic writes only the switches of the plugins it owns
 
