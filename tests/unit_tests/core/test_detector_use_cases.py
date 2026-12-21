@@ -13,7 +13,7 @@ import re
 from collections import defaultdict
 from collections.abc import AsyncGenerator, Callable, Sequence
 from functools import cached_property
-from typing import Any, cast
+from typing import Any
 
 import bluesky.plan_stubs as bps
 import bluesky.preprocessors as bpp
@@ -740,7 +740,7 @@ class GatedAcquire(FillingAcquire):
         await self.done.wait()
 
 
-async def reach(state: str, tmp_path) -> StandardDetector:
+async def reach(state: str, tmp_path) -> tuple[StandardDetector, GatedAcquire]:
     source = Source()
     acquire = GatedAcquire(source)
     det = make_detector(
@@ -752,10 +752,10 @@ async def reach(state: str, tmp_path) -> StandardDetector:
     if state != "K":
         acquire.done.set()
     if state == "U":
-        return det
+        return det, acquire
     await det.stage()
     if state == "S":
-        return det
+        return det, acquire
     await det.prepare(TriggerInfo())
     if state == "T":
         await det.trigger()
@@ -763,15 +763,15 @@ async def reach(state: str, tmp_path) -> StandardDetector:
         await det.kickoff()
         if state == "C":
             await det.complete()
-    return det
+    return det, acquire
 
 
-async def call(det: StandardDetector, verb: str) -> None:
+async def call(det: StandardDetector, acquire: GatedAcquire, verb: str) -> None:
     if verb == "prepare":
         await det.prepare(TriggerInfo())
     elif verb == "complete":
         # Let a running fly finish
-        cast(GatedAcquire, det.logic.acquire).done.set()
+        acquire.done.set()
         await asyncio.wait_for(det.complete(), 2)
     elif verb == "collect_asset_docs":
         _ = [doc async for doc in det.collect_asset_docs()]  # type: ignore[attr-defined]
@@ -841,12 +841,12 @@ def _rows():
 
 @pytest.mark.parametrize("state,verb,ok", list(_rows()))
 async def test_lifecycle_verb_from_state(state, verb, ok, tmp_path):
-    det = await reach(state, tmp_path)
+    det, acquire = await reach(state, tmp_path)
     if ok:
-        await call(det, verb)
+        await call(det, acquire, verb)
     else:
         with pytest.raises(RuntimeError, match=re.escape(MESSAGES[(state, verb)])):
-            await call(det, verb)
+            await call(det, acquire, verb)
     # Ends a fly still running in "K"
     await det.unstage()
 
@@ -874,10 +874,10 @@ async def test_complete_while_kickoff_is_still_arming_raises(tmp_path):
 
 
 async def test_a_prepare_refused_mid_fly_leaves_the_collect_verb_bound(tmp_path):
-    det = await reach("K", tmp_path)
+    det, acquire = await reach("K", tmp_path)
     with pytest.raises(RuntimeError, match="cannot go to PREPARING from FLYING"):
         await det.prepare(TriggerInfo())
-    cast(GatedAcquire, det.logic.acquire).done.set()
+    acquire.done.set()
     await det.complete()
     assert [doc async for doc in det.collect_asset_docs()]  # type: ignore[attr-defined]
     await det.unstage()
@@ -885,7 +885,7 @@ async def test_a_prepare_refused_mid_fly_leaves_the_collect_verb_bound(tmp_path)
 
 @pytest.mark.parametrize("state", STATES)
 async def test_restage_returns_to_staged_from_any_state(state, tmp_path):
-    det = await reach(state, tmp_path)
+    det, _ = await reach(state, tmp_path)
     await det.unstage()
     await det.stage()
     with pytest.raises(TransitionError, match="describe needs a successful prepare"):
@@ -896,14 +896,14 @@ async def test_restage_returns_to_staged_from_any_state(state, tmp_path):
 
 @pytest.mark.parametrize("state", STATES)
 async def test_unstage_from_any_state_is_never_an_error(state, tmp_path):
-    det = await reach(state, tmp_path)
+    det, _ = await reach(state, tmp_path)
     await det.unstage()
     await det.unstage()
 
 
 @pytest.mark.parametrize("state", ["S", "P", "T", "K", "C"])
 async def test_unstage_leads_to_unstaged(state, tmp_path):
-    det = await reach(state, tmp_path)
+    det, _ = await reach(state, tmp_path)
     await det.unstage()
     with pytest.raises(RuntimeError, match="from UNSTAGED"):
         await det.prepare(TriggerInfo())
@@ -941,7 +941,7 @@ async def test_r10_standard_flyable_verbs_raise_before_stage(verb: str):
 
 
 async def test_trigger_after_complete_says_to_prepare_again(tmp_path):
-    det = await reach("C", tmp_path)
+    det, _ = await reach("C", tmp_path)
     with pytest.raises(
         TransitionError,
         match="cannot go to TRIGGERING from FLOWN, allowed from: PREPARED, TRIGGERED",
@@ -955,9 +955,7 @@ async def test_external_trigger_second_trigger_without_prepare_raises():
         "det", trigger=ExternalTrigger(), acquire=FillingAcquire(source)
     )
     await det.stage()
-    await det.prepare(
-        TriggerInfo(trigger=DetectorTrigger.EXTERNAL_EDGE, exposure_timeout=0.1)
-    )
+    await det.prepare(TriggerInfo(trigger=DetectorTrigger.EXTERNAL_EDGE))
     await det.trigger()
     with pytest.raises(RuntimeError, match="prepare"):
         await det.trigger()

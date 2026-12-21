@@ -1,4 +1,4 @@
-# 27. One name per areaDetector statistic, chosen by the plugin's switches
+# 28. One name per areaDetector statistic, chosen by the plugin's switches
 
 Date: 2026-11-03
 

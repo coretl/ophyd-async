@@ -23,7 +23,7 @@ from ophyd_async.core import (
     set_mock_attr,
     soft_signal_r_and_setter,
     soft_signal_rw,
-    walk_config_signals,
+    walk_readable_formats,
 )
 from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.plan_stubs import (
@@ -751,31 +751,76 @@ async def test_set_readable_format_warns_after_construction_for_a_child_outside_
     assert not warns or record[0].filename == __file__
 
 
-def test_walk_config_signals_follows_registered_config_signals():
-    class Inner(StandardReadable):
-        def __init__(self):
-            with self.add_children_as_readables(Format.CONFIG_SIGNAL):
-                self.config = soft_signal_rw(int, 0)
-            with self.add_children_as_readables():
-                self.plain = soft_signal_rw(int, 0)
-            super().__init__()
+class _Inner(StandardReadable):
+    def __init__(self, name: str = "") -> None:
+        with self.add_children_as_readables(Format.CONFIG_SIGNAL):
+            self.config = soft_signal_rw(int, 0)
+        with self.add_children_as_readables(Format.HINTED_SIGNAL):
+            self.readbacks = DeviceVector(
+                {1: soft_signal_rw(int, 0), 2: soft_signal_rw(int, 0)}
+            )
+        with self.add_children_as_readables():
+            self.plain = soft_signal_rw(int, 0)
+        super().__init__(name)
 
-    class Outer(StandardReadable):
-        def __init__(self):
-            with self.add_children_as_readables():
-                self.inner = Inner()
-            with self.add_children_as_readables(Format.CONFIG_SIGNAL):
-                self.config = soft_signal_rw(int, 0)
-            self.unregistered = soft_signal_rw(int, 0)
-            super().__init__()
 
-    outer = Outer()
+class _Outer(StandardReadable):
+    def __init__(self, name: str = "") -> None:
+        with self.add_children_as_readables():
+            self.inner = _Inner()
+        with self.add_children_as_readables(Format.CONFIG_SIGNAL):
+            self.config = soft_signal_rw(int, 0)
+        self.unregistered = _Inner()
+        super().__init__(name)
 
-    # Nested CHILD readables are followed, and only config signals are included
-    assert walk_config_signals(outer) == {
-        "inner.config": outer.inner.config,
-        "config": outer.config,
-    }
+
+@pytest.mark.parametrize(
+    "match, recurse_on_match, expected",
+    [
+        (
+            tuple(Format),
+            True,
+            [
+                ("outer-inner", Format.CHILD),
+                ("outer-inner-config", Format.CONFIG_SIGNAL),
+                ("outer-inner-readbacks-1", Format.HINTED_SIGNAL),
+                ("outer-inner-readbacks-2", Format.HINTED_SIGNAL),
+                ("outer-inner-plain", Format.CHILD),
+                ("outer-config", Format.CONFIG_SIGNAL),
+            ],
+        ),
+        (
+            [Format.CONFIG_SIGNAL],
+            True,
+            [
+                ("outer-inner-config", Format.CONFIG_SIGNAL),
+                ("outer-config", Format.CONFIG_SIGNAL),
+            ],
+        ),
+        (
+            [Format.HINTED_SIGNAL],
+            True,
+            [
+                ("outer-inner-readbacks-1", Format.HINTED_SIGNAL),
+                ("outer-inner-readbacks-2", Format.HINTED_SIGNAL),
+            ],
+        ),
+        (
+            [Format.CHILD],
+            True,
+            [("outer-inner", Format.CHILD), ("outer-inner-plain", Format.CHILD)],
+        ),
+        ([Format.CHILD], False, [("outer-inner", Format.CHILD)]),
+    ],
+)
+def test_walk_readable_formats_follows_the_readable_tree(
+    match, recurse_on_match, expected
+):
+    outer = _Outer(name="outer")
+
+    found = walk_readable_formats(outer, match, recurse_on_match)
+
+    assert [(device.name, format) for device, format in found.items()] == expected
 
 
 class _Axis(StandardReadable):
@@ -816,7 +861,11 @@ async def test_containers_contribute_the_entries_they_hold_when_a_verb_runs():
     assert list(await stage.describe()) == ["stage-readbacks-1"]
     assert list(await stage.read()) == ["stage-readbacks-1"]
     assert stage.hints == {"fields": ["stage-readbacks-1"]}
-    assert sorted(walk_config_signals(stage)) == ["axes.x.limit", "settings.gain"]
+    config_signals = walk_readable_formats(stage, [Format.CONFIG_SIGNAL])
+    assert sorted(signal.name for signal in config_signals) == [
+        "stage-axes-x-limit",
+        "stage-settings-gain",
+    ]
     await stage.stage()
     assert await stage.readbacks[1].read(cached=True)
     await stage.unstage()

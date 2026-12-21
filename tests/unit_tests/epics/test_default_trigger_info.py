@@ -4,9 +4,9 @@ from unittest.mock import call
 import pytest
 
 from ophyd_async.core import (
-    DEFAULT_TIMEOUT,
     SignalRW,
     StaticPathProvider,
+    TriggerInfo,
     callback_on_mock_put,
     init_devices,
     set_mock_value,
@@ -174,9 +174,17 @@ async def test_preserved_state_timeout_covers_driver_exposure(
     await _trigger_with_preserved_state(det, expected_collections=1)
 
     time_per_exposure = max(acquire_time, acquire_period if has_acquire_period else 0)
-    assert info.collection_timeout == pytest.approx(time_per_exposure + DEFAULT_TIMEOUT)
+    # prepare() sizes the default collection timeout from this period
+    assert info.livetime + info.deadtime == pytest.approx(time_per_exposure)
     # Only a detector with an acquire period has it written back, and only when it
     # is longer than the exposure time
     writes_period = has_acquire_period and acquire_period > acquire_time > 0
     expected_writes = [call.put(acquire_period)] if writes_period else []
+    assert_has_calls(det.driver.acquire_period, expected_writes)
+
+    # An explicit prepare with a deadtime writes the period on the same detectors
+    # (the IOC zeroes NumCaptured when the next file opens)
+    set_mock_value(det.get_plugin("hdf", adcore.NDFileHDF5IO).num_captured, 0)
+    await det.prepare(TriggerInfo(livetime=0.5, deadtime=0.1))
+    expected_writes = [call.put(0.6)] if has_acquire_period else []
     assert_has_calls(det.driver.acquire_period, expected_writes)

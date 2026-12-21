@@ -24,7 +24,7 @@ it.
 ### One `DetectorLogic` holds the trigger, acquire and data logics
 
 `logic` returns a `DetectorLogic`, and the work of a scan moves into it: preparing the
-trigger logic, starting the data providers, arming and waiting. It is a frozen dataclass
+trigger logic, starting the data providers, arming and waiting. It is a plain class
 with no reference back to its Device, as [ADR 0017](0017-standard-movable.md) requires.
 
 ```python
