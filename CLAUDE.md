@@ -44,6 +44,7 @@ tox -p                  # all envs in parallel (CI equivalent)
 ## Docs & docstring conventions
 
 - **ADRs (`docs/explanations/decisions/*.md`) and `README.md`: plain Markdown only** — no MyST, plain backticks. ADRs answer *why*, not *what*.
+- **Never edit an existing ADR to change its decision.** ADRs are a record of why a decision was made at the time; a changed or reversed decision gets a new ADR that links the one it revisits.
 - **All other docs: MyST.** Cross-ref `[](#LABEL_NAME)` (define with `(LABEL_NAME)=` above the heading) — never bare URL fragments, never `[label](#path.to.Symbol)`. Admonitions: fenced ` ```{note} `, not RST `.. note::`.
 - **Docstrings** are Markdown (sphinx-autodoc2 + MyST): `:param name:` lists right after the summary, before code blocks; no types (from annotations), no Google `Args:`/`Returns:`; single backticks; only link symbols in a module `__all__`.
 - **Diataxis:** tutorials=learning, how-to=task, explanations=rationale (ADRs), reference=facts. One authoritative source per fact; cross-link.
