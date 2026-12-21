@@ -6,6 +6,8 @@ Date: 2026-03-06
 
 Accepted
 
+Partly superseded by [ADR 0029](0029-preserve-detector-state-by-default.md), which makes it the default
+
 ## Context
 
 When a `StandardDetector` has not been explicitly prepared with a `TriggerInfo` before the first call
@@ -29,11 +31,10 @@ This had two undesirable consequences:
 
 ## Decision
 
-### `default_trigger_info()` on `DetectorTriggerLogic`
+### Opt-in `default_trigger_info()` on `DetectorTriggerLogic`
 
 Add an optional `default_trigger_info(self) -> TriggerInfo` method to
-`DetectorTriggerLogic`. If it doesn't exist the implicit prepare raises `RuntimeError`, unless the
-user opts out (see below)
+`DetectorTriggerLogic`. If it doesn't exist then keep the existing behaviour of using `TriggerInfo()`
 
 ### `trigger_info_from_num_images()` free function for AD detectors
 
@@ -49,16 +50,14 @@ All EPICS areaDetector `TriggerLogic` subclasses implement `default_trigger_info
 to this function, reading back the current `num_images` value from the driver and returning it
 as `collections_per_event`. This preserves the hardware state rather than resetting it.
 
-### On by default, opt out via environment variable
+### Opt-in via environment variable
 
-The environment variable `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE` selects the behaviour. It was
-first opt-in, because changing the default behaviour of `trigger()` is a breaking change for
-existing deployments. Once every trigger logic in ophyd-async implemented
-`default_trigger_info()`, the default became `YES`.
+Because changing the default behaviour of `trigger()` is a breaking change for existing
+deployments, the new behaviour is opt-in. Set the environment variable
+`OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES`.
 
-When the variable is set to any value other than `YES`, such as `NO`, `trigger()` without a prior
-`prepare()` falls back to the original `TriggerInfo()` default. This is the escape for a
-deployment whose own trigger logic does not implement `default_trigger_info()` yet.
+When the variable is not set (or set to any value other than `YES`), `trigger()` without a prior
+`prepare()` falls back to the original `TriggerInfo()` default, preserving backward compatibility.
 
 The env-var approach was chosen to minimise the code change while still exposing the new behaviour
 as a supported path — `default_trigger_info()` is placed on the class that creates the
@@ -67,16 +66,13 @@ as a supported path — `default_trigger_info()` is placed on the class that cre
 ## Consequences
 
 - **Step scans no longer reset `num_images`** on AD detectors when no explicit `prepare()` is
-  called, unless `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=NO` is set, making ophyd-async a closer
+  called and `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES` is set, making ophyd-async a closer
   drop-in replacement for ophyd-sync.
 
 - A fly scan that leaves `num_images=500` on the driver will cause a subsequent implicit step
-  scan (unless opted out) to capture 500 frames per trigger point instead of 1. This is the
+  scan (with the env var set) to capture 500 frames per trigger point instead of 1. This is the
   *correct* behaviour (honour the hardware state) but may surprise users who expected the scan
   to reset the detector. Plans that care about `num_images` should call
   `bps.prepare(det, TriggerInfo(...))` explicitly.
 
-- With `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=NO` the behaviour is unchanged from before.
-
-- A trigger logic without `default_trigger_info()` makes the implicit prepare raise
-  `RuntimeError`, so out-of-tree trigger logics must implement it, or their users opt out.
+- Without the environment variable the behaviour is unchanged from before.

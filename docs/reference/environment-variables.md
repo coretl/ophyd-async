@@ -27,7 +27,7 @@ current livetime and deadtime to give the data logics the exposure period.
 Set it to `NO` to opt out, for example while a custom trigger logic has no
 `default_trigger_info()`.
 
-See [ADR 0013](../explanations/decisions/0013-preserve-hardware-state-in-step-scan.md)
+See [ADR 0029](../explanations/decisions/0029-preserve-detector-state-by-default.md)
 for rationale.
 
 (OPHYD_ASYNC_EPICS_CA_KEEP_ALL_UPDATES)=

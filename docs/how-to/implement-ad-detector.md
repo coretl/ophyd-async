@@ -56,7 +56,7 @@ default, implement:
 [Environment variable reference](../reference/environment-variables.md) for
 `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE`, which controls whether `default_trigger_info()`
 is called. See
-[ADR 0013](../explanations/decisions/0013-preserve-hardware-state-in-step-scan.md)
+[ADR 0029](../explanations/decisions/0029-preserve-detector-state-by-default.md)
 for rationale.
 ```
 

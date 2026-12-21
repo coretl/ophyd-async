@@ -714,7 +714,7 @@ async def _no_acquisition() -> AsyncGenerator[None, None]:
 def _preserve_detector_state() -> bool:
     # On by default: the detector reads back current hardware state via
     # default_trigger_info(). Set OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=NO to opt
-    # out. See ADR 0013.
+    # out. See ADR 0029.
     return os.environ.get("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES").upper() == "YES"
 
 

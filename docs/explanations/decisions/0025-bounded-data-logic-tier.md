@@ -68,11 +68,11 @@ a detector may carry more logics than one scan uses.
 
 ### `prepare()` works out the period
 
-A `livetime` of 0 means "whatever is set on the detector". Unless
-`OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=NO`, `prepare()` reads the real values back with
+A `livetime` of 0 means "whatever is set on the detector". If
+`OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES`, `prepare()` reads the real values back with
 `default_trigger_info()`. It does this after preparing the trigger logic, when the
-hardware holds them. The same variable governs the implicit prepare in `trigger()`,
-as both read hardware state.
+hardware holds them. This is opt-in for the same reason as the implicit prepare in
+`trigger()`: it reads hardware state.
 
 ### The HDF writer sizes a chunk from the flush period
 
@@ -136,7 +136,7 @@ between runs is documented, not enforced.
 - Out-of-tree data logics must be rewritten onto `start_provider`. There is no shim.
 - When a plan leaves `livetime` at 0, the HDF chunk is sized from the deadtime alone, or
   is 1 frame if the deadtime is 0 too. A trigger logic that implements
-  `default_trigger_info()` avoids this unless `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=NO`.
+  `default_trigger_info()` avoids this when `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES`.
 - A detector that cannot write files can now be written, which is what #1248 and #888
   ask for.
 - The areaDetector file writers gain `always_enable`. With `False`, the default, the
