@@ -30,7 +30,7 @@
 - A detector with an NDCodec plugin upstream of its HDF writer must pass `calculate_chunking=False` to `ADHDFDataLogic`, and set the IOC to 1 frame per chunk.
 - `PandaHDFDataLogic` writes 0.1 s instead of 0 to `DATA:FLUSH_PERIOD` when `TriggerInfo.flush_period` is 0.
 - `walk_config_signals()` is removed: use `walk_readable_formats(device, [StandardReadableFormat.CONFIG_SIGNAL])`, whose keys are Devices (for dotted paths, filter `walk_devices()` by them). The `only_config` settings plans now cover only the readable tree, so a `StandardReadable` that is not registered with its parent contributes no configuration signals.
-- `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE` defaults to `YES`, so `trigger()` without a `prepare()` and `prepare()` with a `livetime` of 0 read the hardware's state back with `DetectorTriggerLogic.default_trigger_info()`. A custom trigger logic must implement `default_trigger_info()`, or the implicit prepare raises `RuntimeError`; set the variable to `NO` for the old behaviour.
+- `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE` defaults to `YES`, so `trigger()` without a `prepare()` and `prepare()` with a `livetime` of 0 read the hardware's state back with `DetectorTriggerLogic.default_trigger_info()`. A custom trigger logic must implement `default_trigger_info()`, or the implicit prepare raises `RuntimeError`; set the variable to `NO` for the old behaviour. The Eiger, Jungfrau and PandA trigger logics implement it.
 
 ### Migrating detectors
 
