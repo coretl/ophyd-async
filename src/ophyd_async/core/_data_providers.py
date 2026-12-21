@@ -167,13 +167,11 @@ class EventPageDataProvider(PageableDataProvider):
         needed = self._origin + index * cpe
         # Wait for every array and the per-collection timestamps to hold the
         # collections counted, all at once
-        *arrays_held, stamps = await _gather_or_cancel_all(
-            [
-                *(_wait_for_length(signal, needed) for signal in self.data.values()),
-                _wait_for_length(self.timestamps, needed),
-            ]
-        )
-        arrays = dict(zip(self.data, arrays_held, strict=True))
+        waits = [_wait_for_length(signal, needed) for signal in self.data.values()]
+        waits.append(_wait_for_length(self.timestamps, needed))
+        held = await _gather_or_cancel_all(waits)
+        stamps = held.pop()
+        arrays = dict(zip(self.data, held, strict=True))
         starts = [self._origin + event * cpe for event in range(self._published, index)]
         self._published = index
         # One timestamp per event: the acquisition time of its last collection
@@ -183,9 +181,6 @@ class EventPageDataProvider(PageableDataProvider):
             for datakey, array in arrays.items()
         }
         return {
-            # TODO: numpy arrays are not in PartialEventPage's value type, but
-            # they round trip through the bundler fine; fix upstream in
-            # event-model rather than converting to lists here
             "data": data,
             "time": event_times,
             "timestamps": dict.fromkeys(data, event_times),

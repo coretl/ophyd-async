@@ -9,7 +9,7 @@ Accepted
 ## Context
 
 A data provider publishes stream datums for the collections its writer has counted
-([ADR 0025](0025-bounded-data-logic-tier.md)). A consumer reads them from the HDF file
+([ADR 0025](0025-data-logics-start-providers.md)). A consumer reads them from the HDF file
 with SWMR while the scan runs, so a datum is only useful once its data has been flushed.
 Until now a plan had no say in this. The provider pressed the writer's flush signal before
 every collect, and each data logic set up its writer in its own way:

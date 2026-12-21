@@ -159,9 +159,14 @@ def _switched_off_names(suppressed: Mapping[str, DataKey | None]) -> set[str]:
     return {name for name, datakey in suppressed.items() if datakey is None}
 
 
-def _is_switched_off(entry: ReadableContribution, names: Collection[str]) -> bool:
-    """Whether `entry` is a signal named in `names`."""
-    return entry[1] is not Format.CHILD and entry[0].name in names
+def _switched_on_contributions(
+    device: Device, switched_off: Collection[str]
+) -> Iterator[ReadableContribution]:
+    """`get_readable_contributions`, leaving out the signals named in `switched_off`."""
+    for entry in get_readable_contributions(device):
+        child, format = entry
+        if format is Format.CHILD or child.name not in switched_off:
+            yield entry
 
 
 def _without_fields(hints: Hints, names: Collection[str]) -> Hints:
@@ -293,9 +298,7 @@ class StandardReadable(
         """What the registered children contribute to `describe_configuration()`."""
         coros = []
         switched_off = _switched_off_names(self._suppressed_datakeys())
-        for entry in get_readable_contributions(self):
-            if _is_switched_off(entry, switched_off):
-                continue
+        for entry in _switched_on_contributions(self, switched_off):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncConfigurable):
@@ -316,9 +319,7 @@ class StandardReadable(
         """What the registered children contribute to `read_configuration()`."""
         coros = []
         switched_off = _switched_off_names(self._suppressed_datakeys())
-        for entry in get_readable_contributions(self):
-            if _is_switched_off(entry, switched_off):
-                continue
+        for entry in _switched_on_contributions(self, switched_off):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncConfigurable):
@@ -350,9 +351,7 @@ class StandardReadable(
             name: datakey for name, datakey in suppressed.items() if datakey is not None
         }
         switched_off = _switched_off_names(suppressed)
-        for entry in get_readable_contributions(self):
-            if _is_switched_off(entry, switched_off):
-                continue
+        for entry in _switched_on_contributions(self, switched_off):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncReadable):
@@ -408,9 +407,7 @@ class StandardReadable(
     def __on_hints(self) -> Iterator[Hints]:
         """What the registered children contribute to `hints`."""
         switched_off = _switched_off_names(self._suppressed_datakeys())
-        for entry in get_readable_contributions(self):
-            if _is_switched_off(entry, switched_off):
-                continue
+        for entry in _switched_on_contributions(self, switched_off):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, HasHints):
