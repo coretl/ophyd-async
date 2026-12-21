@@ -38,9 +38,10 @@ If you support external triggering you should also implement:
   given the value of *every* signal the detector reports as configuration, so a signal
   it needs must be declared with [](#StandardReadableFormat.CONFIG_SIGNAL).
 
-To preserve hardware state in plans like [`bp.count`](#bluesky.plans.count) and
-[`bps.trigger_and_read`](#bluesky.plan_stubs.trigger_and_read) that call `trigger()`
-without a preceding `prepare()`, implement:
+Plans like [`bp.count`](#bluesky.plans.count) and
+[`bps.trigger_and_read`](#bluesky.plan_stubs.trigger_and_read) call `trigger()`
+without a preceding `prepare()`. To preserve hardware state there, which is the
+default, implement:
 - `default_trigger_info()` - Return the [](#TriggerInfo) to use for the implicit
   prepare. For AD detectors call `await trigger_info_from_driver(self.driver)` to
   read back the current `num_images`, `acquire_time` and `acquire_period` from the

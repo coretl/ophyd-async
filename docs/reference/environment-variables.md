@@ -21,8 +21,11 @@ current livetime and deadtime to give the data logics the exposure period.
 
 | Value | Behaviour |
 |-------|-----------|
-| `YES` | Calls `default_trigger_info()` in both places. The implicit prepare raises `RuntimeError` if it is not implemented on the trigger logic. |
-| anything else (default) | The implicit prepare uses a bare [`TriggerInfo()`](#ophyd_async.core.TriggerInfo), resetting detector state to defaults, and a `livetime` of 0 gives the data logics a period of 0. |
+| `YES` (default) | Calls `default_trigger_info()` in both places. The implicit prepare raises `RuntimeError` if it is not implemented on the trigger logic. |
+| anything else, e.g. `NO` | The implicit prepare uses a bare [`TriggerInfo()`](#ophyd_async.core.TriggerInfo), resetting detector state to defaults, and a `livetime` of 0 gives the data logics a period of 0. |
+
+Set it to `NO` to opt out, for example while a custom trigger logic has no
+`default_trigger_info()`.
 
 See [ADR 0013](../explanations/decisions/0013-preserve-hardware-state-in-step-scan.md)
 for rationale.

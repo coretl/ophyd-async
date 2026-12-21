@@ -1454,7 +1454,7 @@ async def test_u7_duplicate_datakeys_within_a_tier_raise_at_prepare(
 
 
 # ---------------------------------------------------------------------------
-# U12: hardware read-back is gated by OPHYD_ASYNC_PRESERVE_DETECTOR_STATE
+# U12: hardware read-back is on unless OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=NO
 # ---------------------------------------------------------------------------
 
 
@@ -1466,8 +1466,9 @@ class ReadbackTrigger(InternalTrigger):
 @pytest.mark.parametrize(
     "env,expected_period",
     [
+        (None, pytest.approx(0.12)),
         ("YES", pytest.approx(0.12)),
-        (None, 0.0),
+        ("NO", 0.0),
     ],
 )
 async def test_u12_zero_livetime_readback_is_gated_by_the_env_var(

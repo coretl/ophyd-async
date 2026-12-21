@@ -663,7 +663,7 @@ async def test_preserve_detector_state_requires_default_trigger_info(
 
     with pytest.raises(
         RuntimeError,
-        match="OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES is set but the "
+        match="OPHYD_ASYNC_PRESERVE_DETECTOR_STATE is YES but the "
         "trigger logic has no default_trigger_info\\(\\)",
     ):
         await det.trigger()

@@ -712,11 +712,10 @@ async def _no_acquisition() -> AsyncGenerator[None, None]:
 
 
 def _preserve_detector_state() -> bool:
-    # Opt-in: set OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES to have the detector
-    # read back current hardware state via default_trigger_info(). See ADR 0013.
-    # TODO: flip default to YES and remove this guard in a future PR once
-    # downstream code has had time to implement default_trigger_info().
-    return os.environ.get("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "NO").upper() == "YES"
+    # On by default: the detector reads back current hardware state via
+    # default_trigger_info(). Set OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=NO to opt
+    # out. See ADR 0013.
+    return os.environ.get("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES").upper() == "YES"
 
 
 class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
@@ -775,10 +774,10 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         if _preserve_detector_state() and self._trigger is not None:
             if not _trigger_logic_supported(self._trigger.default_trigger_info):
                 raise RuntimeError(
-                    "OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES is set but the "
+                    "OPHYD_ASYNC_PRESERVE_DETECTOR_STATE is YES but the "
                     "trigger logic has no default_trigger_info(): implement it on "
-                    f"{type(self._trigger).__name__} or unset the environment "
-                    "variable"
+                    f"{type(self._trigger).__name__} or set the environment "
+                    "variable to NO"
                 )
             info = await self._trigger.default_trigger_info()
         return info
@@ -872,7 +871,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
     async def _resolve_collection_period(self, value: TriggerInfo) -> float:
         # A livetime of 0 means "use whatever the detector currently has set",
         # which a data logic sizing chunks or a buffer by the period needs to
-        # know. Reading it back is reading hardware state, so is opt-in.
+        # know, so it is read back unless the user opted out.
         period = value.livetime + value.deadtime
         if (
             value.livetime == 0.0
