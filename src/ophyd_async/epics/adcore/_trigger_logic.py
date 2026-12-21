@@ -112,7 +112,7 @@ async def trigger_info_from_driver(
     driver: ADBaseIO,
     process_plugin: NDProcessIO | None = None,
     has_acquire_period: bool = True,
-    num_images: SignalR[int] | None = None,
+    num_images_signal: SignalR[int] | None = None,
 ) -> TriggerInfo:
     """Read the default TriggerInfo for AD detectors back from the driver.
 
@@ -121,10 +121,11 @@ async def trigger_info_from_driver(
     :param has_acquire_period:
         Whether the detector has an acquire period. If not, it is not read back, so
         the implicit prepare never writes it.
-    :param num_images: The signal holding the images per trigger, if not the driver's
+    :param num_images_signal:
+        The signal holding the images per trigger, if not the driver's
     """
     images, livetime = await asyncio.gather(
-        (num_images or driver.num_images).get_value(),
+        (num_images_signal or driver.num_images).get_value(),
         driver.acquire_time.get_value(),
     )
     period = await driver.acquire_period.get_value() if has_acquire_period else livetime
@@ -178,5 +179,7 @@ class ADContAcqTriggerLogic(DetectorTriggerLogic):
     async def default_trigger_info(self) -> TriggerInfo:
         # The CB plugin's post_count sets the frames per trigger, not num_images
         return await trigger_info_from_driver(
-            self.driver, self.process_plugin, num_images=self.cb_plugin.post_count
+            self.driver,
+            self.process_plugin,
+            num_images_signal=self.cb_plugin.post_count,
         )

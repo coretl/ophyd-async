@@ -35,8 +35,7 @@ class EigerDetector(StandardDetector):
     ):
         self.pixel_mask = soft_signal_rw(str)
 
-        # Need to do this first so the type hints are filled in
-        connector = fastcs_connector(prefix, self)
+        connector = fastcs_connector(prefix)
         self._path_provider = path_provider
         self.set_readable_format(self.pixel_mask, StandardReadableFormat.CONFIG_SIGNAL)
 
