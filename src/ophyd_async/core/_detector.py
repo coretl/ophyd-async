@@ -730,6 +730,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
                 )
         self._trigger = trigger
         self._acquire = acquire
+        self._data = tuple(data)
         self._bounded = tuple(dl for dl in data if isinstance(dl, BoundedDataLogic))
         self._unbounded = tuple(dl for dl in data if isinstance(dl, UnboundedDataLogic))
         #: The trigger types the trigger logic implements.
@@ -771,7 +772,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         """Make every data logic and the detector ready, in parallel."""
         await _gather_or_cancel_all(
             [
-                *(dl.ensure_ready() for dl in (*self._bounded, *self._unbounded)),
+                *(dl.ensure_ready() for dl in self._data),
                 *([self._acquire.ensure_ready()] if self._acquire else []),
             ]
         )
@@ -1048,7 +1049,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         """Stop every data logic and the detector."""
         await _gather_or_cancel_all(
             [
-                *(dl.ensure_stopped() for dl in (*self._bounded, *self._unbounded)),
+                *(dl.ensure_stopped() for dl in self._data),
                 *([self._acquire.ensure_stopped()] if self._acquire else []),
             ]
         )
@@ -1063,14 +1064,10 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
             is asked if `None`
         """
         if ctx is None:
-            return [
-                field
-                for dl in (*self._bounded, *self._unbounded)
-                for field in dl.get_hinted_fields(name)
-            ]
+            return [field for dl in self._data for field in dl.get_hinted_fields(name)]
         fields = (
             field
-            for dl in (*ctx.unbounded_logics, *ctx.bounded_logics)
+            for dl in ctx.unbounded_logics + ctx.bounded_logics
             for field in dl.get_hinted_fields(ctx.name)
             if field in ctx.datakeys
         )
@@ -1093,17 +1090,14 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         them again.
         """
         if ctx.readings is None:
-            page = await self._make_page(ctx, ctx.triggers)
-            ctx.readings = (
-                {
+            ctx.readings = {}
+            async for page in self.event_pages(ctx, ctx.triggers):
+                ctx.readings = {
                     key: Reading(
                         value=values[-1], timestamp=page["timestamps"][key][-1]
                     )
                     for key, values in page["data"].items()
                 }
-                if page
-                else {}
-            )
         return ctx.readings
 
     async def get_written_index(self, ctx: DetectorCtx) -> int:
@@ -1138,23 +1132,18 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         `None` collects a step scan to the end of its point, and a fly scan up to
         `get_written_index`.
         """
-        if page := await self._make_page(ctx, await self._collect_end(ctx, index)):
-            yield page
-
-    async def _make_page(self, ctx: DetectorCtx, index: int) -> PartialEventPage | None:
-        """One page merging each pageable provider's events up to event `index`.
-
-        `None` if no provider has new events.
-        """
         providers = [
             (p, end)
-            for p, end in _provider_ends(ctx, index)
+            for p, end in _provider_ends(ctx, await self._collect_end(ctx, index))
             if isinstance(p, PageableDataProvider)
         ]
         pages = await asyncio.gather(*(p.make_page(end) for p, end in providers))
-        return _merge_pages(
+        merged = _merge_pages(
             [(p, page) for (p, _), page in zip(providers, pages, strict=True)]
         )
+        # None if no provider has new events
+        if merged:
+            yield merged
 
     async def _collect_end(self, ctx: DetectorCtx, index: int | None) -> int:
         """The event a collect publishes up to, counted since `prepare()`.
