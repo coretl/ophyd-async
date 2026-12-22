@@ -114,9 +114,9 @@ rest of the file's life.
 `FlushNow` also rewrites the part-full uncompressed image chunk, up to `max_chunk_bytes`.
 A plan that collects about once per `flush_period` rewrites each chunk about once; one
 that collects far more often pays for each extra collect. We did not ask ADCore to flush
-the NDAttributes with the images instead: without `FlushNow`, `NumCaptured` would run
-ahead of the flushed data, so the provider would have to publish only whole chunks and
-still press `FlushNow` at the end of each scan, and only new IOCs would benefit.
+the NDAttributes with the images instead. Without `FlushNow`, `NumCaptured` would run
+ahead of the flushed data. The provider would then have to publish only whole chunks, and
+still press `FlushNow` at the end of each scan. Only new IOCs would benefit.
 
 ### `calculate_chunking=False` leaves chunking to the IOC
 

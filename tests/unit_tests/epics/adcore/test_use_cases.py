@@ -752,7 +752,7 @@ async def test_kinetix_step_scan_with_averaging_filter(
         det = adkinetix.KinetixDetector(
             "PREFIX:",
             adcore.ADDataFactory.hdf(static_path_provider),
-            proc_suffix="PROC:",
+            plugins={"proc": adcore.NDProcessIO("PREFIX:PROC:")},
         )
 
     proc = det.get_plugin("proc", adcore.NDProcessIO)
@@ -1334,13 +1334,18 @@ async def test_restaging_after_a_switch_change_takes_the_new_switches():
     get_mock_put(stat.compute_statistics).assert_not_called()
 
 
-@pytest.mark.parametrize("exposures_per_collection", [1, 2])
-async def test_the_process_plugin_is_switched_on_by_the_acquire_logic(
-    exposures_per_collection: int,
+@pytest.mark.parametrize(
+    "exposures_per_collection, expected",
+    [(1, EnableDisable.DISABLE), (2, EnableDisable.ENABLE)],
+)
+async def test_the_process_plugin_is_switched_on_only_to_filter(
+    exposures_per_collection: int, expected: EnableDisable
 ):
-    """The detector made the process plugin, so prepare() switches it on."""
+    """The trigger logic owns the process plugin, so prepare() switches it on."""
     async with init_devices(mock=True):
-        det = adsimdetector.SimDetector("PREFIX:", proc_suffix="PROC:", name="det")
+        det = adsimdetector.SimDetector(
+            "PREFIX:", plugins={"proc": adcore.NDProcessIO("PREFIX:PROC:")}, name="det"
+        )
     proc = det.get_plugin("proc", adcore.NDProcessIO)
     set_mock_value(proc.enable_callbacks, EnableDisable.DISABLE)
 
@@ -1348,7 +1353,7 @@ async def test_the_process_plugin_is_switched_on_by_the_acquire_logic(
     await det.prepare(TriggerInfo(exposures_per_collection=exposures_per_collection))
     await det.trigger()
 
-    assert await proc.enable_callbacks.get_value() is EnableDisable.ENABLE
+    assert await proc.enable_callbacks.get_value() is expected
 
 
 @pytest.mark.parametrize("on_at_first_prepare", [True, False])

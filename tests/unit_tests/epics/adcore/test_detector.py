@@ -151,12 +151,12 @@ def test_the_detector_registers_every_plugin_and_writer_as_a_child_readable(
 ):
     stats = adcore.NDStatsIO("PREFIX:STATS:")
     cb = adcore.NDCircularBuffIO("PREFIX:CB1:")
+    proc = adcore.NDProcessIO("PREFIX:PROC:")
 
     det = adcore.ContAcqDetector(
         "PREFIX:",
         adcore.ADDataFactory.hdf(static_path_provider),
-        proc_suffix="PROC:",
-        plugins={"stats": stats, "cb": cb},
+        plugins={"stats": stats, "cb": cb, "proc": proc},
         name="det",
     )
 
@@ -165,17 +165,18 @@ def test_the_detector_registers_every_plugin_and_writer_as_a_child_readable(
         det.driver,
         stats,
         cb,
-        det.get_plugin("proc", adcore.NDProcessIO),
+        proc,
         det.get_plugin("hdf", adcore.NDFileHDF5IO),
     ]
     assert all(format is Format.CHILD for _, format in det.get_readable_formats())
 
 
-def test_the_factories_are_given_the_plugins_of_the_user_and_the_detector(
+def test_the_factories_are_given_all_the_plugins(
     static_path_provider: StaticPathProvider,
 ):
     stats = adcore.NDStatsIO("PREFIX:STATS:")
     cb = adcore.NDCircularBuffIO("PREFIX:CB1:")
+    proc = adcore.NDProcessIO("PREFIX:PROC:")
     seen = []
     hdf = adcore.ADDataFactory.hdf(static_path_provider)
 
@@ -183,19 +184,14 @@ def test_the_factories_are_given_the_plugins_of_the_user_and_the_detector(
         seen.extend(plugins)
         return hdf.build(prefix, driver, plugins)
 
-    det = adcore.ContAcqDetector(
+    adcore.ContAcqDetector(
         "PREFIX:",
         adcore.ADDataFactory(build=build),
-        proc_suffix="PROC:",
-        plugins={"stats": stats, "cb": cb},
+        plugins={"stats": stats, "cb": cb, "proc": proc},
         name="det",
     )
 
-    assert seen == [
-        stats,
-        cb,
-        det.get_plugin("proc", adcore.NDProcessIO),
-    ]
+    assert seen == [stats, cb, proc]
 
 
 @pytest.mark.parametrize(
@@ -332,12 +328,40 @@ async def test_get_ndarray_shape_and_dtype_unsupported_color_mode(
         await det.prepare(TriggerInfo())
 
 
-@pytest.mark.parametrize("proc_suffix", [None, "PROC:"])
-def test_plugins_proc_is_reserved_for_proc_suffix(proc_suffix: str | None):
-    with pytest.raises(ValueError, match=r"Pass proc_suffix to add a process plugin"):
-        adcore.plugins_with_proc(
-            {"proc": adcore.NDProcessIO("PREFIX:PROC:")}, "PREFIX:", proc_suffix
-        )
+@pytest.mark.parametrize(
+    "plugin_classes, expected_name, warning",
+    [
+        ({}, None, None),
+        ({"stats": adcore.NDStatsIO}, None, None),
+        ({"proc2": adcore.NDProcessIO, "proc": adcore.NDProcessIO}, "proc", None),
+        (
+            {
+                "stats": adcore.NDStatsIO,
+                "proc2": adcore.NDProcessWithTIFFIO,
+                "proc3": adcore.NDProcessIO,
+            },
+            "proc2",
+            "using plugins['proc2'] to filter exposures into collections. "
+            "Call it 'proc' to silence this warning",
+        ),
+    ],
+)
+def test_find_proc_plugin(
+    plugin_classes: dict[str, type[adcore.NDPluginBaseIO]],
+    expected_name: str | None,
+    warning: str | None,
+    caplog: pytest.LogCaptureFixture,
+):
+    plugins = {name: cls(f"PREFIX:{name}:") for name, cls in plugin_classes.items()}
+    proc = adcore.find_proc_plugin(plugins)
+    assert proc is (plugins[expected_name] if expected_name else None)
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == ([f"No plugin called 'proc', so {warning}"] if warning else [])
+
+
+def test_find_proc_plugin_rejects_proc_that_is_not_a_process_plugin():
+    with pytest.raises(TypeError, match="plugins\\['proc'\\] must be an NDProcessIO"):
+        adcore.find_proc_plugin({"proc": adcore.NDStatsIO("PREFIX:STATS:")})
 
 
 @pytest.mark.parametrize("cb_name", ["cb", "buffer"])
