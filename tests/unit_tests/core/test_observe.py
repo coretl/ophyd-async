@@ -1,6 +1,7 @@
 import asyncio
 import re
 import time
+from unittest.mock import patch
 
 import pytest
 
@@ -71,27 +72,20 @@ async def test_observes_signals_values_working_correctly():
 
 async def test_observe_value_times_out():
     sig, setter = soft_signal_r_and_setter(float)
-
-    async def tick():
-        for i in range(5):
-            await asyncio.sleep(0.1)
-            setter(i + 1)
-
+    # Run the deadline on a fake clock that the test moves on by 0.1s per value,
+    # so how long the event loop takes to schedule things cannot change which
+    # values arrive before done_timeout
+    now = 0.0
     recv = []
 
-    async def watch():
-        async for val in observe_value(sig, done_timeout=0.2):
-            recv.append(val)
-
-    t = asyncio.create_task(tick())
-    start = time.monotonic()
-    try:
-        with pytest.raises(asyncio.TimeoutError):
-            await watch()
-        assert recv == [0, 1]
-        assert time.monotonic() - start == pytest.approx(0.2, abs=0.05)
-    finally:
-        t.cancel()
+    with patch("ophyd_async.core._signal.time") as mock_time:
+        mock_time.monotonic.side_effect = lambda: now
+        with pytest.raises(asyncio.TimeoutError, match="after timeout 0.2s"):
+            async for val in observe_value(sig, done_timeout=0.2):
+                recv.append(val)
+                now += 0.1
+                setter(val + 1)
+    assert recv == [0, 1]
 
 
 async def test_observe_value_times_out_with_busy_sleep():
@@ -178,50 +172,14 @@ async def test_observe_value_uses_correct_timeout():
 @pytest.mark.timeout(3)
 async def test_observe_signals_value_timeout_message():
     """
-    Test creates a queue of 2 signals which update with
-    different rate and observe with smaller timeout.
+    Two signals each get one update after their initial value, then nothing
+    arrives within the timeout.
     """
     sig1 = soft_signal_rw(float)
     sig2 = soft_signal_rw(float)
     recv1 = []
     recv2 = []
-    time_delay_sec1 = 0.3
-    time_delay_sec2 = 0.5
     time_delay = 0.1
-    n_updates = 2
-
-    async def tick1():
-        for i in range(n_updates):
-            sig1.set(i + 10.0)
-            await asyncio.sleep(time_delay_sec1)
-
-    async def tick2():
-        for i in range(n_updates):
-            sig2.set(i + 100.0)
-            await asyncio.sleep(time_delay_sec2)
-
-    async def watch(timeout, done_timeout):
-        async for signal, value in observe_signals_value(
-            sig1, sig2, timeout=timeout, done_timeout=done_timeout
-        ):
-            if signal is sig1:
-                recv1.append(value)
-            if signal is sig2:
-                recv2.append(value)
-
-    async def main_test(tmo):
-        # Run the tickers as explicit tasks so that, once `watch` times out,
-        # we can cancel them rather than sleeping out their remaining delays.
-        # (`asyncio.gather` propagates `watch`'s TimeoutError but leaves the
-        # tickers running as orphaned tasks, which filterwarnings=error would
-        # escalate to a failure if they were garbage collected while pending.)
-        tickers = [asyncio.create_task(tick1()), asyncio.create_task(tick2())]
-        try:
-            await watch(timeout=tmo, done_timeout=None)
-        finally:
-            for ticker in tickers:
-                ticker.cancel()
-            await asyncio.gather(*tickers, return_exceptions=True)
 
     with pytest.raises(
         asyncio.TimeoutError,
@@ -231,7 +189,18 @@ async def test_observe_signals_value_timeout_message():
             "Last observed signal and value were"
         ),
     ):
-        await main_test(time_delay)
+        # The updates are made from inside the loop, not from tasks on timers,
+        # so nothing can arrive late or early relative to the timeout
+        async for signal, value in observe_signals_value(
+            sig1, sig2, timeout=time_delay
+        ):
+            if signal is sig1:
+                recv1.append(value)
+            if signal is sig2:
+                recv2.append(value)
+            if len(recv1) + len(recv2) == 1:
+                await sig1.set(10.0)
+                await sig2.set(100.0)
 
     # Assert first default and set values only
     assert recv1 == [0.0, 10.0]
