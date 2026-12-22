@@ -282,7 +282,7 @@ async def test_hdf_chunk_sized_from_flush_period(
                 static_path_provider, max_chunk_bytes=max_chunk_bytes
             ),
             # Averages the exposures of each collection into one frame
-            proc_suffix="PROC:",
+            plugins={"proc": adcore.NDProcessIO("PREFIX:PROC:")},
         )
     set_mock_value(det.driver.array_size_x, 1024)
     set_mock_value(det.driver.array_size_y, 768)

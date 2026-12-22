@@ -114,6 +114,6 @@ cannot overlap it. If nothing is prepared, it prepares first.
   return nothing.
 - `StandardDetector` overrides none of the flyer's verbs, so changes to the flyer reach
   detectors too. It adds hooks to the tuples of
-  [ADR 0024](0024-standard-detector-is-a-standard-readable.md), and for the replaced
-  datakeys and `unstage()`; hooks in lists, unlike overridden verbs, do not shadow each
-  other through the MRO when mix-ins share a Device.
+  [ADR 0024](0024-standard-detector-is-a-standard-readable.md). There are new ones for
+  the replaced datakeys and for `unstage()`. When mix-ins share a Device, an overridden
+  verb can shadow another through the MRO, but hooks in a list cannot.

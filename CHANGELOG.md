@@ -10,6 +10,9 @@
 - The `prepare_single` data logic tier is removed, with `ReadableDataProvider`, `SignalDataProvider` and `adcore.PluginSignalDataLogic`: register a plugin scalar such as `NDStatsIO.total` as `HINTED_SIGNAL` instead.
 - The areaDetector driver and plugin classes declare their own read and configuration signals, so a plugin registered as a `CHILD` of an `AreaDetector` adds them to `read()` and `read_configuration()`.
 - `ADAcquireLogic` sets `WaitForPlugins` at `stage()`, from its new `wait_for_plugins` argument (default on), rather than `AreaDetector` hiding it.
+- areaDetector detectors no longer take `proc_suffix`, and `plugins_with_proc` is replaced by `find_proc_plugin`. Pass the process plugin in `plugins` instead, such as `plugins={"proc": NDProcessIO(prefix + "PROC:")}`, which also lets it be an `NDProcessWithTIFFIO`. The `NDProcessIO` called `"proc"` is used to filter exposures into collections, or failing that the first `NDProcessIO`, with a warning.
+- `MotorPrepareCtx`, `PmacPrepareCtx` and `SimMotorPrepareCtx` are renamed `_MotorPrepareCtx`, `_PmacPrepareCtx` and `_SimMotorPrepareCtx`, as they are private to their logic and not public API. A subclass overriding `prepare_to_fly` or `fly` can leave `previous_ctx` and `ctx` unannotated to inherit their types.
+- `walk_config_signals()` is removed: use `walk_readable_formats(device, [StandardReadableFormat.CONFIG_SIGNAL])`, whose keys are Devices (for dotted paths, filter `walk_devices()` by them). The `only_config` settings plans now cover only the readable tree, so a `StandardReadable` that is not registered with its parent contributes no configuration signals.
 - `StandardDetector` is now a `StandardFlyable` whose `logic` is a `DetectorLogic` holding the trigger, acquire and data logics (see ADR 0026): build it in a `logic` `@cached_property` rather than passing logics to `__init__()`. `add_detector_logics()` is removed; use `DetectorLogic.with_device()` for an ad-hoc detector.
 - `DetectorAcquireLogic.start_acquiring()` and `wait_for_idle()` become one `acquire()`, an async generator that starts acquiring, yields once armed, then waits until idle. It must clean up what it started if it is closed at its `yield`.
 - A data logic inherits `BoundedDataLogic`, told the number of collections in the scan, or `UnboundedDataLogic`, and implements one `start_provider()`, replacing `prepare_unbounded()` (see ADRs 0025 and 0028). `prepare()` raises if two serving data logics make the same datakey.
@@ -25,7 +28,6 @@
 - `AreaDetector` registers every plugin as a `CHILD` readable, so their read, configuration and hinted signals appear in the detector's `read()`, `read_configuration()` and `hints`. Opt a plugin out with `set_readable_format(plugin, None)`.
 - `NDStatsIO`, `NDROIStatIO` and `NDROIIO` read their switches at `stage()` and, until `unstage()`, leave out of `read()`, `describe()`, `hints`, `read_configuration()` and `describe_configuration()` the signals of the statistics they do not compute, all of them while disabled.
 - `NDROIStatIO.stage()` names each channel `<plugin name>-<Name PV>`, which changes the datakey of every ROI stat signal. Unused channels are left out of `read()`, `describe()` and `hints`.
-- `adcore.prepare_filter` sets `enable_filter` to False for a single exposure.
 - A flyer cannot be prepared again until its fly (or a detector's `trigger()`) has completed.
 - `adcore.ADHDFDataLogic` sets `NumFramesChunks`, `NumFramesFlush` and `NDAttributeChunk`, with 1 frame per chunk by default (see ADR 0027): an IOC with tuned values keeps them only with `calculate_chunking=False`.
 - A detector with an NDCodec plugin upstream of its HDF writer must pass `calculate_chunking=False` to `ADHDFDataLogic`, and set the IOC to 1 frame per chunk.
@@ -60,15 +62,13 @@ These names are removed with no deprecation period:
   det.set_readable_format(det.driver.model, StandardReadableFormat.CONFIG_SIGNAL)
   ```
 
-- `MotorPrepareCtx`, `PmacPrepareCtx` and `SimMotorPrepareCtx` are renamed `_MotorPrepareCtx`, `_PmacPrepareCtx` and `_SimMotorPrepareCtx`, as they are private to their logic and not public API. A subclass overriding `prepare_to_fly` or `fly` can leave `previous_ctx` and `ctx` unannotated to inherit their types.
-- `walk_config_signals()` is removed: use `walk_readable_formats(device, [StandardReadableFormat.CONFIG_SIGNAL])`, whose keys are Devices (for dotted paths, filter `walk_devices()` by them). The `only_config` settings plans now cover only the readable tree, so a `StandardReadable` that is not registered with its parent contributes no configuration signals.
-
 ### Added
 
 - `walk_devices(device, include_root=True)` also returns the root device under the path `""` if it is an instance of `match`, and with `recurse_on_match=False` stops there.
 - `ReadFormat` and `SignalFormat` name the `StandardReadableFormat`s that put a signal in `read()`, and that register a signal rather than a `CHILD` Device, as `Literal`s for type hints.
 - `walk_readable_formats(device, match, recurse_on_match)` returns the Devices below a Device in its readable tree whose format is in `match`, with their formats, following `CHILD` entries. With `recurse_on_match=False` it does not look below a matching `CHILD`, so `match=[StandardReadableFormat.CHILD]` finds the nearest readable children.
 - A `DeviceVector` or `DeviceMap` subclass that is also a `StandardReadable`, such as `class Writers(DeviceVector[Writer], StandardReadable)`, contributes each of its entries as `CHILD` after its own registered children, including entries a connector adds at connect. `set_readable_format()` on one of its entries raises `ValueError`, and a signal format for the container raises `TypeError`.
+- `NDProcessWithTIFFIO`, an `NDProcessIO` with the `NDFileTIFFIO` the IOC loads at `TIFF:` to read background and flat field files, as `tiff`.
 - `BoundedDataLogic`, `UnboundedDataLogic`, `DetectorLogic`, `DataProvider`, `PageableDataProvider` and `EventPageDataProvider` in `ophyd_async.core`. A detector whose providers make event pages publishes them from `collect_pages()`.
 - `TriggerInfo.flush_period`, the seconds between flushes of the data being written. `ADHDFDataLogic` sizes its HDF chunks from it (#1309).
 - A `StandardDetector` with no data logic can be kicked off.
@@ -77,8 +77,14 @@ These names are removed with no deprecation period:
 - `adcore.NDReadablePluginIO`, the base of `NDROIIO`, `NDStatsIO` and `NDROIStatIO`, which hides at `stage()` what its switches have off. It has `get_nd_params()` and `get_published_nd_params()`.
 - `DetectorTrigger.EXTERNAL_START`, where one external trigger starts all the exposures, for a trigger logic that implements `prepare_start()`, as `EigerTriggerLogic` does.
 
+### Changed
+
+- `prepare_filter`, and so an areaDetector's `prepare()`, only disables filtering on the process plugin for 1 exposure per collection, rather than enabling it with a filter of 1, so the plugin passes every frame through without the overhead of filtering. This also turns off a filter an earlier `prepare()` enabled for more exposures.
+- `read_background_tiff_seq` and `read_flat_field_tiff_seq` move from `NDProcessIO` to `NDProcessWithTIFFIO`, as they do nothing without a TIFF plugin. `NDProcessIO` has no `tiff` child unless given the deprecated `tiff_suffix`.
+
 ### Deprecated
 
+- `NDProcessIO(tiff_suffix=...)`: use `NDProcessWithTIFFIO` instead.
 - `TriggerInfo.exposure_timeout`: it has no effect, use `collection_timeout`.
 
 ### Fixed

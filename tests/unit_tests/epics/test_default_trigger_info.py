@@ -50,14 +50,15 @@ async def _make_detector(
     path_provider: StaticPathProvider,
     proc_suffix: str | None,
 ) -> adcore.AreaDetector:
-    plugins = {}
+    plugins: dict[str, adcore.NDPluginBaseIO] = {}
     if detector_cls is adcore.ContAcqDetector:
         plugins["cb"] = adcore.NDCircularBuffIO("PREFIX:CB1:")
+    if proc_suffix:
+        plugins["proc"] = adcore.NDProcessIO("PREFIX:" + proc_suffix)
     async with init_devices(mock=True):
         det = detector_cls(
             "PREFIX:",
             adcore.ADDataFactory.hdf(path_provider),
-            proc_suffix=proc_suffix,
             plugins=plugins,
         )
     set_mock_value(det.get_plugin("hdf", adcore.NDFileHDF5IO).file_path_exists, True)
@@ -145,7 +146,7 @@ async def test_trigger_uses_num_images_and_process_plugin(
     shape_0 = await _trigger_with_preserved_state(det, expected_collections)
 
     assert shape_0 == expected_collections
-    # Filtering is switched off, not set to 1 exposure, when it is disabled
+    # Filtering for 1 exposure leaves the plugin as it was
     assert await proc.num_filter.get_value() == num_filter
     assert await num_signal.get_value() == expected_collections * expected_exposures
 

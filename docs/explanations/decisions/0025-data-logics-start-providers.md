@@ -21,12 +21,13 @@ writer could not size itself from the scan
 
 ### One method starts the writer and describes it
 
-A data logic inherits `UnboundedDataLogic`, whose source takes data for as long as it is
-told to. Its one abstract method, `start_provider`, starts the writer and returns a
-provider that describes what is written. It is given the scan's timing, not the
-`TriggerInfo`: a chunk size on a `TriggerInfo` subclass, as Malcolm did, or from the
-trigger logic, would put a data concern in the trigger path, and ADR 0012 hands each
-logic only what it needs.
+A data logic inherits `UnboundedDataLogic`. Its one abstract method, `start_provider`,
+starts the writer and returns a provider that describes what is written.
+
+`start_provider` is given the scan's timing rather than the whole `TriggerInfo`, because
+ADR 0012 hands each logic only what it needs. We rejected two ways of giving it a chunk
+size: on a `TriggerInfo` subclass (as Malcolm did) and from the trigger logic. Both put a
+data concern in the trigger path.
 
 We did not split this into a describe step and a start step. The detector could then
 choose providers before anything was written, but some sources cannot describe their

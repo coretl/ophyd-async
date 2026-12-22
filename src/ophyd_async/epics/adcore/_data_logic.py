@@ -35,6 +35,8 @@ from ._io import (
     NDArrayBaseIO,
     NDFileHDF5Compression,
     NDFileHDF5IO,
+    NDFileJPEGIO,
+    NDFileTIFFIO,
     NDParam,
     NDPluginBaseIO,
     NDPluginFileIO,
@@ -767,7 +769,7 @@ class ADDataFactory:
         """
 
         def build(prefix, driver, plugins):
-            writer = NDPluginFileIO(prefix + writer_suffix)
+            writer = NDFileJPEGIO(prefix + writer_suffix)
             data_logic = ADMultipartDataLogic(
                 array_description=_array_description(driver, array_description),
                 path_provider=path_provider,
@@ -815,7 +817,7 @@ class ADDataFactory:
         """
 
         def build(prefix, driver, plugins):
-            writer = NDPluginFileIO(prefix + writer_suffix)
+            writer = NDFileTIFFIO(prefix + writer_suffix)
             data_logic = ADMultipartDataLogic(
                 array_description=_array_description(driver, array_description),
                 path_provider=path_provider,

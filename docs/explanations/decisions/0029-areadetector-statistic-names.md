@@ -98,10 +98,9 @@ plugin. It may switch on only these. It only reads the switches of every other p
 to decide what to publish. No logic writes the `EnableCallbacks`, `ComputeStatistics`
 or ROI channel `Use` of a stats or ROI stat plugin.
 
-- `AreaDetector`'s `plugins` holds all the detector's plugins by attribute name: those the
-  caller passes and those the detector makes, such as the circular buffer and the process
-  plugin of `proc_suffix`. A detector without a plugin leaves its name out, so `plugins`
-  holds no `None`.
+- `AreaDetector`'s `plugins` holds all the detector's plugins by attribute name,
+  including the circular buffer and the process plugin. A detector without a plugin leaves
+  its name out, so `plugins` holds no `None`.
 - Every plugin is an attribute of the detector and is registered as a readable.
   `set_readable_format(plugin, None)` opts one out. This replaces the per-plugin opt-in
   of [ADR 0024](0024-standard-detector-is-a-standard-readable.md), because a plugin that
