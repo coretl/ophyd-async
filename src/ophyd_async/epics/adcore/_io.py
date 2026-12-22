@@ -602,17 +602,16 @@ class NDROIStatNIO(StandardReadable, EpicsDevice):
     ts_timestamp_nelm: A[SignalR[int], PvSuffix("TSTimestamp.NELM")]
 
 
-class NDROIStatTSControl(StrictEnum):
+class NDROIStatTSControl(SubsetEnum):
     """What a write to the time series control of an `NDROIStatIO` does.
 
-    Mirrors the `TSControl` record in ADCore/db/NDROIStat.template.
+    The values of the `TSControl` record in ADCore/db/NDROIStat.template that
+    `TimeSeriesDataLogic` uses.
     """
 
     ERASE_START = "Erase/Start"
-    START = "Start"
     STOP = "Stop"
     READ = "Read"
-    ERASE = "Erase"
 
 
 class NDROIStatIO(NDReadablePluginIO):
