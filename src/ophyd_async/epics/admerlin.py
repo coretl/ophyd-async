@@ -12,7 +12,7 @@ from ophyd_async.core import (
     SignalDict,
     SignalR,
     SignalRW,
-    StrictEnum,
+    SubsetEnum,
     SupersetEnum,
     derived_signal_r,
 )
@@ -58,7 +58,7 @@ class MerlinTriggerMode(SupersetEnum):
     SOFTWARE = "Software"
 
 
-class MerlinCounterDepth(StrictEnum):
+class MerlinCounterDepth(SubsetEnum):
     """Counter Depth options for Merlin detector."""
 
     BIT_12 = "12 bit"
@@ -84,7 +84,9 @@ class MerlinDriverIO(ADBaseIO):
     def _infer_data_type(self, counter_depth: MerlinCounterDepth) -> ADBaseDataType:
         if counter_depth == MerlinCounterDepth.BIT_12:
             return ADBaseDataType.UINT16
-        return ADBaseDataType.UINT32
+        elif counter_depth == MerlinCounterDepth.BIT_24:
+            return ADBaseDataType.UINT32
+        raise ValueError(f"Unknown data type for counter depth '{counter_depth}'")
 
 
 # The deadtime of an Merlin controller varies depending on the exact model of camera.

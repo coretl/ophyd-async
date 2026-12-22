@@ -59,6 +59,14 @@ async def test_data_type_inferred_from_counter_depth(
     assert await test_admerlin.driver.data_type.get_value() == expected_data_type
 
 
+async def test_data_type_unknown_for_unlisted_counter_depth(
+    test_admerlin: admerlin.MerlinDetector,
+):
+    set_mock_value(test_admerlin.driver.counter_depth, "6 bit")  # type: ignore
+    with pytest.raises(ValueError, match="counter depth '6 bit'"):
+        await test_admerlin.driver.data_type.get_value()
+
+
 async def test_prepare_external_edge(
     test_admerlin: admerlin.MerlinDetector,
 ):

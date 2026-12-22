@@ -14,7 +14,7 @@ from ophyd_async.core import (
     SignalDict,
     SignalR,
     SignalRW,
-    StrictEnum,
+    SubsetEnum,
     SupersetEnum,
 )
 from ophyd_async.epics.core import PvSuffix
@@ -44,7 +44,7 @@ __all__ = [
 ]
 
 
-class VimbaConvertFormat(StrictEnum):
+class VimbaConvertFormat(SubsetEnum):
     """Convert pixel format for the Vimba detector."""
 
     NONE = "None"
@@ -66,7 +66,7 @@ class VimbaTriggerSource(SupersetEnum):
     ACTION1 = "Action1"
 
 
-class VimbaOverlap(StrictEnum):
+class VimbaOverlap(SubsetEnum):
     """Overlap modes for the Vimba detector."""
 
     OFF = OnOff.OFF.value

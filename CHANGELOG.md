@@ -63,6 +63,7 @@ These names are removed with no deprecation period:
 
 - A `DeviceVector` or `DeviceMap` subclass can add children before calling `super().__init__()`.
 - A connector finds the entry type of a `DeviceVector` or `DeviceMap` subclass whose base is a generic subclass, such as `class Lasers(MyVector[Laser])`.
+- Andor2, Kinetix, Merlin, Pilatus and Vimba detectors connect to enum PVs that have extra labels: `Andor2TriggerMode`, `KinetixTriggerMode`, `KinetixReadoutMode`, `MerlinCounterDepth`, `PilatusTriggerMode`, `VimbaConvertFormat` and `VimbaOverlap` are now `SubsetEnum`, so their signals can return a plain `str` for such a label. The Merlin driver's `data_type` raises `ValueError` for such a counter depth.
 
 ## [0.23.0] - 2026-12-11
 
