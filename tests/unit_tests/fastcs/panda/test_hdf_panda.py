@@ -374,6 +374,15 @@ async def test_deadtime(hdf_panda: HDFPanda):
     assert supported_triggers == {DetectorTrigger.EXTERNAL_LEVEL}
 
 
+async def test_trigger_without_prepare_is_unsupported(hdf_panda: HDFPanda):
+    # PCAP has no state to read back, so the implicit prepare is for INTERNAL
+    await hdf_panda.stage()
+    with pytest.raises(
+        ValueError, match=r"Trigger type DetectorTrigger.INTERNAL not supported"
+    ):
+        await hdf_panda.trigger()
+
+
 async def test_uc8_step_scan_stages_first_and_emits_stream_assets(
     hdf_panda: HDFPanda, tmp_path
 ):

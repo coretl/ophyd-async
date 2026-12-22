@@ -204,11 +204,9 @@ async def test_prepare_external_level(
 @pytest.mark.parametrize("num_images,expected_first_dim", [(7, 7), (0, 1)])
 async def test_trigger_uses_num_images(
     test_adpilatus: adpilatus.PilatusDetector,
-    monkeypatch: pytest.MonkeyPatch,
     num_images: int,
     expected_first_dim: int,
 ):
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     detector = test_adpilatus
     writer = detector.get_plugin("hdf", adcore.NDFileHDF5IO)
     set_mock_value(detector.driver.num_images, num_images)

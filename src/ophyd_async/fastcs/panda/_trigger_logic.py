@@ -1,4 +1,4 @@
-from ophyd_async.core import DetectorTriggerLogic, SignalDict
+from ophyd_async.core import DetectorTriggerLogic, SignalDict, TriggerInfo
 
 from ._block import PcapBlock
 
@@ -16,3 +16,7 @@ class PandaTriggerLogic(DetectorTriggerLogic):
 
     async def prepare_level(self, num: int):
         pass
+
+    async def default_trigger_info(self) -> TriggerInfo:
+        # PCAP has no exposure or frame count to read back
+        return TriggerInfo()

@@ -1,7 +1,7 @@
 import asyncio
 from dataclasses import dataclass
 
-from ophyd_async.core import DetectorTriggerLogic, SignalDict
+from ophyd_async.core import DetectorTriggerLogic, SignalDict, TriggerInfo
 
 from ._io import EigerDetectorIO, EigerTriggerMode
 
@@ -84,4 +84,16 @@ class EigerTriggerLogic(DetectorTriggerLogic):
             EigerTriggerMode.GATE,
             num_images=1,
             num_triggers=num,
+        )
+
+    async def default_trigger_info(self) -> TriggerInfo:
+        nimages, count_time, frame_time = await asyncio.gather(
+            self.detector.nimages.get_value(),
+            self.detector.count_time.get_value(),
+            self.detector.frame_time.get_value(),
+        )
+        return TriggerInfo(
+            collections_per_event=max(1, nimages),
+            livetime=count_time,
+            deadtime=max(0.0, frame_time - count_time),
         )

@@ -631,9 +631,7 @@ async def test_acquire_logic_writes_wait_for_plugins_on_stage(wait_for_plugins: 
 
 async def test_step_scan_keep_numimages(
     static_path_provider: StaticPathProvider,
-    monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     stat = adcore.NDStatsIO("PREFIX:STATS:")
     async with init_devices(mock=True):
         det = adsimdetector.SimDetector(

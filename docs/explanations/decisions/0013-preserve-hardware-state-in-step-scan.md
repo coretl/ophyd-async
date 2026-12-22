@@ -6,6 +6,8 @@ Date: 2026-03-06
 
 Accepted
 
+Partly superseded by [ADR 0030](0030-preserve-detector-state-by-default.md), which makes it the default
+
 ## Context
 
 When a `StandardDetector` has not been explicitly prepared with a `TriggerInfo` before the first call

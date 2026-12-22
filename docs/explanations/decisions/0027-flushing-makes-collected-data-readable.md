@@ -6,6 +6,9 @@ Date: 2026-12-18
 
 Accepted
 
+Partly superseded by [ADR 0030](0030-preserve-detector-state-by-default.md), which reads
+the period back by default when `livetime` is 0.
+
 ## Context
 
 A data provider publishes stream datums for the collections its writer has counted

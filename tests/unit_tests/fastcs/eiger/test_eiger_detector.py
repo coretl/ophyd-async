@@ -8,6 +8,7 @@ from ophyd_async.core import (
     StaticFilenameProvider,
     StaticPathProvider,
     TriggerInfo,
+    callback_on_mock_execute,
     get_mock,
     init_devices,
     set_mock_attr,
@@ -114,6 +115,51 @@ async def test_deadtime_correct(detector: EigerDetector):
         DetectorTrigger.EXTERNAL_LEVEL,
     }
     assert deadtime == 10e-6
+
+
+@pytest.mark.parametrize(
+    "nimages, count_time, frame_time, expected_timing_calls",
+    [
+        (
+            5,
+            0.1,
+            0.2,
+            [call.count_time.put(0.1), call.frame_time.put(pytest.approx(0.2))],
+        ),
+        (0, 0.0, 0.0, []),  # nothing set: 1 image, timing left alone
+    ],
+)
+async def test_trigger_without_prepare_keeps_hardware_state(
+    detector: EigerDetector,
+    nimages: int,
+    count_time: float,
+    frame_time: float,
+    expected_timing_calls: list,
+):
+    expected_images = max(1, nimages)
+    set_mock_value(detector.detector.nimages, nimages)
+    set_mock_value(detector.detector.count_time, count_time)
+    set_mock_value(detector.detector.frame_time, frame_time)
+    set_mock_value(detector.detector.state, "idle")
+    callback_on_mock_execute(
+        detector.arm_when_ready,
+        lambda: set_mock_value(detector.od.fp.frames_written, expected_images),
+    )
+    await detector.stage()
+    get_mock(detector).reset_mock()
+
+    await detector.trigger()
+
+    assert_has_calls(
+        detector.detector,
+        [
+            call.trigger_mode.put(EigerTriggerMode.INTERNAL),
+            call.nimages.put(expected_images),
+            call.ntrigger.put(1),
+            *expected_timing_calls,
+        ],
+    )
+    assert (await detector.describe())["detector"]["shape"][0] == expected_images
 
 
 @pytest.mark.parametrize("duration", [0, 100])

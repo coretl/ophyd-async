@@ -83,6 +83,46 @@ async def test_arm(jungfrau: JungfrauDetector):
     assert_has_calls(jungfrau.detector, [call.acquisition_start.execute()])
 
 
+@pytest.mark.parametrize(
+    "frames, exposure_time, period, expected_period",
+    [
+        (5, 0.1, 0.2, 0.2),
+        (0, 0.0, 0.0, 2e-5),  # nothing set: 1 frame at the minimum period
+    ],
+)
+async def test_trigger_without_prepare_keeps_hardware_state(
+    jungfrau: JungfrauDetector,
+    frames: int,
+    exposure_time: float,
+    period: float,
+    expected_period: float,
+):
+    expected_frames = max(1, frames)
+    set_mock_value(jungfrau.detector.frames_per_acq, frames)
+    set_mock_value(jungfrau.detector.exposure_time, exposure_time)
+    set_mock_value(jungfrau.detector.period_between_frames, period)
+    callback_on_mock_execute(
+        jungfrau.detector.acquisition_start,
+        lambda: set_mock_value(jungfrau.odin.fp.frames_written, expected_frames),
+    )
+    await jungfrau.stage()
+    get_mock(jungfrau).reset_mock()
+
+    await jungfrau.trigger()
+
+    assert_has_calls(
+        jungfrau.detector,
+        [
+            call.trigger_mode.put(JungfrauTriggerMode.INTERNAL),
+            call.frames_per_acq.put(expected_frames),
+            call.period_between_frames.put(pytest.approx(expected_period)),
+            call.exposure_time.put(exposure_time),
+            call.acquisition_start.execute(),
+        ],
+    )
+    assert (await jungfrau.describe())["jungfrau"]["shape"][0] == expected_frames
+
+
 async def test_disarm(jungfrau: JungfrauDetector):
     await jungfrau.stage()
     get_mock(jungfrau).reset_mock()

@@ -2,7 +2,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
-from ophyd_async.core import DetectorTriggerLogic, SignalDict, SignalRW
+from ophyd_async.core import DetectorTriggerLogic, SignalDict, SignalRW, TriggerInfo
 
 from ._io import AcquisitionType, JungfrauDriverIO, JungfrauTriggerMode, PedestalMode
 
@@ -114,3 +114,15 @@ class JungfrauTriggerLogic(DetectorTriggerLogic):
             await prepare_standard_mode(
                 self.detector, JungfrauTriggerMode.EXTERNAL, num, livetime
             )
+
+    async def default_trigger_info(self) -> TriggerInfo:
+        frames, exposure_time, period = await asyncio.gather(
+            self.detector.frames_per_acq.get_value(),
+            self.detector.exposure_time.get_value(),
+            self.detector.period_between_frames.get_value(),
+        )
+        return TriggerInfo(
+            collections_per_event=max(1, frames),
+            livetime=exposure_time,
+            deadtime=max(0.0, period - exposure_time),
+        )

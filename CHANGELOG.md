@@ -32,6 +32,7 @@
 - `adcore.ADHDFDataLogic` sets `NumFramesChunks`, `NumFramesFlush` and `NDAttributeChunk`, with 1 frame per chunk by default (see ADR 0027): an IOC with tuned values keeps them only with `calculate_chunking=False`.
 - A detector with an NDCodec plugin upstream of its HDF writer must pass `calculate_chunking=False` to `ADHDFDataLogic`, and set the IOC to 1 frame per chunk.
 - `PandaHDFDataLogic` writes 0.1 s instead of 0 to `DATA:FLUSH_PERIOD` when `TriggerInfo.flush_period` is 0.
+- `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE` defaults to `YES`, so `trigger()` without a `prepare()` and `prepare()` with a `livetime` of 0 read the hardware's state back with `DetectorTriggerLogic.default_trigger_info()`. A custom trigger logic must implement `default_trigger_info()`, or the implicit prepare raises `RuntimeError`; set the variable to `NO` for the old behaviour. The Eiger, Jungfrau and PandA trigger logics implement it.
 
 ### Migrating detectors
 
@@ -90,7 +91,7 @@ These names are removed with no deprecation period:
 
 ### Fixed
 
-- With `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES` and a `livetime` of 0, the default `collection_timeout` allows for the exposure set on the hardware, instead of giving up after `DEFAULT_TIMEOUT`.
+- With a `livetime` of 0, unless `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=NO`, the default `collection_timeout` allows for the exposure set on the hardware, instead of giving up after `DEFAULT_TIMEOUT`.
 - A `DeviceVector` or `DeviceMap` subclass can add children before calling `super().__init__()`.
 - A connector finds the entry type of a `DeviceVector` or `DeviceMap` subclass whose base is a generic subclass, such as `class Lasers(MyVector[Laser])`.
 - `unstage()` now cancels a running `StandardDetector.trigger()`, and closes an acquisition that an externally triggered `prepare()` armed and nothing ran.
