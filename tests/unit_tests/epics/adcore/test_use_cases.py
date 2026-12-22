@@ -1,5 +1,6 @@
 import asyncio
 from collections import defaultdict
+from functools import partial
 from typing import Annotated as A
 from typing import get_type_hints
 from unittest.mock import ANY
@@ -20,7 +21,9 @@ from ophyd_async.core import (
     StaticPathProvider,
     TransitionError,
     TriggerInfo,
+    callback_on_mock_execute,
     callback_on_mock_put,
+    get_mock_execute,
     get_mock_put,
     init_devices,
     mock_puts_blocked,
@@ -900,12 +903,12 @@ def _fill_time_series(
     def erase(value):
         if value:
             for plugin in plugins:
-                set_mock_value(plugin.ts_current_point, 0)
+                set_mock_value(plugin.ts.ts_current_point, 0)
 
     def count(value):
         if value:
             for plugin in plugins:
-                set_mock_value(plugin.ts_current_point, points)
+                set_mock_value(plugin.ts.ts_current_point, points)
             also()
 
     def post(plugin: adcore.NDStatsIO):
@@ -921,8 +924,8 @@ def _fill_time_series(
 
     for plugin in plugins:
         set_mock_value(plugin.ts_timestamp_nelm, 2048)
-        callback_on_mock_put(plugin.ts_acquire, erase)
-        callback_on_mock_put(plugin.ts_read, lambda _, plugin=plugin: post(plugin))
+        callback_on_mock_put(plugin.ts.ts_acquire, erase)
+        callback_on_mock_execute(plugin.ts.ts_read, partial(post, plugin))
     callback_on_mock_put(det.driver.acquire, count)
 
 
@@ -1044,7 +1047,7 @@ def test_uc_b_detector_with_a_stats_time_series(RE: RunEngine):
     (page,) = docs["event_page"]
     assert page["data"]["det-stats-total"] == [[0.0], [1.0], [2.0]]
     # The arrays were posted for the page
-    get_mock_put(stats.ts_read).assert_called_once_with(True)
+    get_mock_execute(stats.ts.ts_read).assert_called_once_with()
     # It made no plugin of its own
     assert [name for name, _ in det.children() if "stat" in name] == ["stats"]
 
