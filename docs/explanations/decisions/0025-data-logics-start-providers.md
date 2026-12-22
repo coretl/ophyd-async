@@ -8,9 +8,6 @@ Accepted
 
 Extended by [ADR 0028](0028-bounded-data-logic-tier.md), which adds a bounded tier.
 
-Partly superseded by [ADR 0030](0030-preserve-detector-state-by-default.md), which reads
-the period back by default when `livetime` is 0.
-
 ## Context
 
 [ADR 0012](0012-detector-rewrite.md) moved data production into `DetectorDataLogic`.
