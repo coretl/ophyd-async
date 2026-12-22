@@ -306,6 +306,11 @@ async def plugin_is_enabled(plugin: NDPluginBaseIO) -> bool:
     return await plugin.enable_callbacks.get_value() is EnableDisable.ENABLE
 
 
+# The formats that put a signal in `read()`, and those of any registered signal
+_FORMATS_IN_READ: tuple[ReadFormat, ...] = get_args(ReadFormat)
+_SIGNAL_FORMATS: tuple[SignalFormat, ...] = get_args(SignalFormat)
+
+
 class NDReadablePluginIO(StandardReadable, NDPluginBaseIO):
     """A plugin that is read, as switched at `stage()`.
 
@@ -338,9 +343,7 @@ class NDReadablePluginIO(StandardReadable, NDPluginBaseIO):
                 if param.switch is not None and not switch_values[param.switch]
             )
         else:
-            self._switched_off = tuple(
-                walk_readable_formats(self, get_args(SignalFormat))
-            )
+            self._switched_off = tuple(walk_readable_formats(self, _SIGNAL_FORMATS))
 
     async def __on_unstage(self) -> None:
         self._switched_off = ()
@@ -364,7 +367,7 @@ class NDReadablePluginIO(StandardReadable, NDPluginBaseIO):
         These are what `ADHDFDataLogic` writes as NDAttributes and
         `TimeSeriesDataLogic` publishes.
         """
-        in_read = set(walk_readable_formats(self, get_args(ReadFormat)))
+        in_read = set(walk_readable_formats(self, _FORMATS_IN_READ))
         read = in_read - set(self._switched_off)
         return [param for param in self.get_nd_params() if param.signal in read]
 
