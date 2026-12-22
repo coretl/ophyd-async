@@ -1,12 +1,13 @@
 import pytest
 
-from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.core import (
+    EnableDisable,
     StaticPathProvider,
     TriggerInfo,
     init_devices,
     set_mock_value,
 )
+from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.epics import adcore
 
 
@@ -149,12 +150,13 @@ def test_the_detector_registers_every_plugin_and_writer_as_a_child_readable(
     static_path_provider: StaticPathProvider,
 ):
     stats = adcore.NDStatsIO("PREFIX:STATS:")
+    cb = adcore.NDCircularBuffIO("PREFIX:CB1:")
 
     det = adcore.ContAcqDetector(
         "PREFIX:",
         adcore.ADDataFactory.hdf(static_path_provider),
         proc_suffix="PROC:",
-        plugins={"stats": stats},
+        plugins={"stats": stats, "cb": cb},
         name="det",
     )
 
@@ -162,8 +164,8 @@ def test_the_detector_registers_every_plugin_and_writer_as_a_child_readable(
     assert children == [
         det.driver,
         stats,
+        cb,
         det.get_plugin("proc", adcore.NDProcessIO),
-        det.get_plugin("cb", adcore.NDCircularBuffIO),
         det.get_plugin("hdf", adcore.NDFileHDF5IO),
     ]
     assert all(format is Format.CHILD for _, format in det.get_readable_formats())
@@ -173,6 +175,7 @@ def test_the_factories_are_given_the_plugins_of_the_user_and_the_detector(
     static_path_provider: StaticPathProvider,
 ):
     stats = adcore.NDStatsIO("PREFIX:STATS:")
+    cb = adcore.NDCircularBuffIO("PREFIX:CB1:")
     seen = []
     hdf = adcore.ADDataFactory.hdf(static_path_provider)
 
@@ -184,14 +187,14 @@ def test_the_factories_are_given_the_plugins_of_the_user_and_the_detector(
         "PREFIX:",
         adcore.ADDataFactory(build=build),
         proc_suffix="PROC:",
-        plugins={"stats": stats},
+        plugins={"stats": stats, "cb": cb},
         name="det",
     )
 
     assert seen == [
         stats,
+        cb,
         det.get_plugin("proc", adcore.NDProcessIO),
-        det.get_plugin("cb", adcore.NDCircularBuffIO),
     ]
 
 
@@ -337,13 +340,35 @@ def test_plugins_proc_is_reserved_for_proc_suffix(proc_suffix: str | None):
         )
 
 
-@pytest.mark.parametrize("cb_plugin_name", ["cb", "buffer"])
-def test_cont_acq_detector_plugins_cannot_reuse_the_cb_plugin_name(cb_plugin_name):
-    with pytest.raises(
-        ValueError, match=r"Pass cb_plugin_name to name the circular buffer plugin"
-    ):
-        adcore.ContAcqDetector(
-            "PREFIX:",
-            cb_plugin_name=cb_plugin_name,
-            plugins={cb_plugin_name: adcore.NDStatsIO("PREFIX:STAT:")},
-        )
+@pytest.mark.parametrize("cb_name", ["cb", "buffer"])
+async def test_cont_acq_detector_gates_with_the_cb_plugin_from_plugins(
+    cb_name: str, caplog: pytest.LogCaptureFixture
+):
+    cb = adcore.NDCircularBuffIO("PREFIX:BUF:")
+    async with init_devices(mock=True):
+        det = adcore.ContAcqDetector("PREFIX:", plugins={cb_name: cb})
+    set_mock_value(cb.enable_callbacks, EnableDisable.DISABLE)
+    await det.stage()
+    assert await cb.enable_callbacks.get_value() == EnableDisable.ENABLE
+    assert ("Call it 'cb'" in caplog.text) == (cb_name != "cb")
+
+
+@pytest.mark.parametrize(
+    "plugins, error, match",
+    [
+        (
+            {"cb": adcore.NDStatsIO("PREFIX:STAT:")},
+            TypeError,
+            r"plugins\['cb'\] must be an NDCircularBuffIO, got NDStatsIO",
+        ),
+        (
+            {"stats": adcore.NDStatsIO("PREFIX:STAT:")},
+            ValueError,
+            r"No NDCircularBuffIO in plugins",
+        ),
+        (None, ValueError, r"No NDCircularBuffIO in plugins"),
+    ],
+)
+def test_cont_acq_detector_needs_a_cb_plugin(plugins, error, match):
+    with pytest.raises(error, match=match):
+        adcore.ContAcqDetector("PREFIX:", plugins=plugins)
