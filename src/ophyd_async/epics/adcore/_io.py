@@ -24,7 +24,9 @@ from ophyd_async.core import (
 from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.epics.core import (
     EpicsDevice,
+    EpicsDeviceConnector,
     EpicsOptions,
+    PviDeviceConnector,
     PvSuffix,
     epics_signal_r,
     epics_signal_rw_rbv,
@@ -150,8 +152,14 @@ class NDArrayBaseIO(EpicsDevice):
     ):
         # The size of each of the (up to 10) dimensions of the array. The first
         # three are also available as array_size0/1/2
+        # As a declared child, the prefix is on the connector we are given
+        pv_prefix = (
+            connector.prefix
+            if isinstance(connector, EpicsDeviceConnector | PviDeviceConnector)
+            else prefix
+        )
         self.array_sizes = DeviceVector(
-            {i: epics_signal_r(int, f"{prefix}ArraySize{i}_RBV") for i in range(10)}
+            {i: epics_signal_r(int, f"{pv_prefix}ArraySize{i}_RBV") for i in range(10)}
         )
         super().__init__(prefix, with_pvi, name, connector)
 
