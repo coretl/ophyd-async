@@ -6,6 +6,12 @@ Date: 2026-08-28
 
 Accepted
 
+Partly superseded by [ADR 0028](0028-bounded-data-logic-tier.md), which binds the
+collect verb at `prepare()`.
+
+Extended by [ADR 0029](0029-areadetector-statistic-names.md), under which a readable
+switches off its own signals.
+
 ## Context
 
 `StandardDetector` implemented `prepare`, `kickoff` and `complete` itself, and passed its

@@ -19,7 +19,7 @@ from ophyd_async.core import (
 from .adcore import (
     ADAcquireLogic,
     ADBaseIO,
-    ADWriterFactory,
+    ADDataFactory,
     AreaDetector,
     NDPluginBaseIO,
     NDProcessIO,
@@ -104,9 +104,9 @@ class AravisDetector(AreaDetector[AravisDriverIO]):
         Camera input line to use for external triggers, defaults to `Line1`.
         Any trigger source the camera supports may be given as a string.
     :param plugins:
-        Additional areaDetector plugins to include. The `NDProcessIO` called
-        "proc", or failing that the first one, is used to filter exposures into
-        collections.
+        areaDetector plugins to add, each registered as a readable. The
+        `NDProcessIO` called "proc", or failing that the first one, is used to
+        filter exposures into collections.
     :param config_sigs: Additional signals to include in configuration
     :param name: Name for the detector device
     """
@@ -114,7 +114,7 @@ class AravisDetector(AreaDetector[AravisDriverIO]):
     def __init__(
         self,
         prefix: str,
-        *writer_factories: ADWriterFactory,
+        *writer_factories: ADDataFactory,
         driver_suffix: str = "cam1:",
         override_deadtime: float | None = None,
         trigger_source: AravisTriggerSource | str = AravisTriggerSource.LINE1,

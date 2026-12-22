@@ -49,15 +49,25 @@ or a plain [](#Device), and also discards formats loaded from a snapshot:
 mono.reset_readable_formats()  # mono and every StandardReadable below it
 ```
 
-## Opting a detector plugin in
+## Reading a detector plugin
 
 A [](#StandardDetector) is a [](#StandardReadable), so the same call works on one. An
-areaDetector carries more plugins than are wired into its chain, so none is registered
-automatically: opt in the ones producing meaningful values.
+areaDetector registers each of its plugins, which declares the signals it reads, so
+register any other statistic you want:
 
 ```python
-det.set_readable_format(det.stats.total, Format.HINTED_UNCACHED_SIGNAL)
+det.set_readable_format(det.stats.sigma, Format.UNCACHED_SIGNAL)
 ```
+
+A plugin reads its switches at `stage()` and, until `unstage()`, leaves out the signals
+they have off, even if they have a read format. For the stats plugin:
+
+- With `EnableCallbacks` off, `det.stats` contributes nothing: no `read()`, `describe()`,
+  `hints` or configuration.
+- With `ComputeCentroid` off, `centroid_x`, `centroid_y`, `sigma_x`, `sigma_y` and
+  `sigma_xy` are left out, while `total` and the other basic statistics are still read.
+- With `ComputeStatistics` off, the basic statistics (`total`, `min_value`, `sigma`, ...)
+  are left out instead.
 
 Data from a [](#DetectorDataLogic) is added on top, so a detector can write a file and
 report a plugin scalar in a step scan.

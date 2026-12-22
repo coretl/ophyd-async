@@ -1,9 +1,14 @@
+import asyncio
+import re
 import warnings
-from collections.abc import Iterable, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Annotated as A
-from typing import TypeVar
+from typing import TypeVar, get_args
 
 import numpy as np
+from event_model import DataKey
 
 from ophyd_async.core import (
     Array1D,
@@ -11,7 +16,9 @@ from ophyd_async.core import (
     DeviceConnector,
     DeviceVector,
     EnableDisable,
+    ReadFormat,
     SignalDatatypeT,
+    SignalFormat,
     SignalR,
     SignalRW,
     StandardReadable,
@@ -19,7 +26,9 @@ from ophyd_async.core import (
     SubsetEnum,
     SupersetEnum,
     TriggerableCommand,
+    gather_dict,
     non_zero,
+    walk_readable_formats,
 )
 from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.epics.core import (
@@ -97,6 +106,8 @@ class NDArrayBaseIO(EpicsDevice):
     port_name: A[SignalR[str], PvSuffix("PortName_RBV")]
     unique_id: A[SignalR[int], PvSuffix("UniqueId_RBV")]
     nd_attributes_file: A[SignalRW[str], PvSuffix("NDAttributesFile")]
+    # The capacity of the NDAttributesFile waveform (the IOC's XMLSIZE)
+    nd_attributes_file_nelm: A[SignalR[int], PvSuffix("NDAttributesFile.NELM")]
 
     # The array_size_x/y/z signals are used when outputting an NDArray
     # (i.e. from a driver)
@@ -235,6 +246,25 @@ class NDPluginSortMode(StrictEnum):
     SORTED = "Sorted"
 
 
+@dataclass(frozen=True)
+class NDParam:
+    """A scalar an NDPlugin computes, in each form the plugin produces it.
+
+    :param signal: the scalar value for the last frame, its name is the datakey
+    :param param: the asyn parameter, the source of an NDAttribute
+    :param addr: the asyn address of the parameter
+    :param ts_signal: the value for each frame of the plugin's time series, if any
+    :param switch: the plugin's switch that computes it, `None` if it is computed
+        whenever the plugin is enabled
+    """
+
+    signal: SignalR[float]
+    param: str
+    addr: int = 0
+    ts_signal: SignalR[Array1D[np.float64]] | None = None
+    switch: SignalR[bool] | None = None
+
+
 class NDPluginBaseIO(NDArrayBaseIO):
     """Base class from which plugins are derived.
 
@@ -271,13 +301,78 @@ async def plugin_is_enabled(plugin: NDPluginBaseIO) -> bool:
 
     The nearest thing to "is this plugin in the chain": a plugin with callbacks
     disabled certainly is not, though an enabled one may still have its
-    `nd_array_port` pointed somewhere else. Parsing the whole plugin graph was
-    rejected in ADR 0023 as too large.
+    `nd_array_port` pointed somewhere else.
     """
     return await plugin.enable_callbacks.get_value() is EnableDisable.ENABLE
 
 
-class NDROIIO(StandardReadable, NDPluginBaseIO):
+# The formats that put a signal in `read()`, and those of any registered signal
+_FORMATS_IN_READ: tuple[ReadFormat, ...] = get_args(ReadFormat)
+_SIGNAL_FORMATS: tuple[SignalFormat, ...] = get_args(SignalFormat)
+
+
+class NDReadablePluginIO(StandardReadable, NDPluginBaseIO):
+    """A plugin that is read, as switched at `stage()`.
+
+    `stage()` reads `enable_callbacks` and the switches of the params, and until
+    `unstage()` the plugin leaves out of `read()`, `describe()`, `hints` and its
+    configuration every signal if it is disabled, else the signals of the params
+    whose switch is off.
+    """
+
+    _switched_off: tuple[SignalR, ...] = ()
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._stage_funcs += (self.__on_stage,)
+        self._unstage_funcs += (self.__on_unstage,)
+        self._suppressed_datakeys_funcs += (self.__on_suppressed_datakeys,)
+
+    async def __on_stage(self) -> None:
+        # All the signals if disabled, else those of the params switched off
+        params = self.get_nd_params()
+        switches = {param.switch for param in params if param.switch is not None}
+        enabled, switch_values = await asyncio.gather(
+            plugin_is_enabled(self),
+            gather_dict({switch: switch.get_value() for switch in switches}),
+        )
+        if enabled:
+            self._switched_off = tuple(
+                param.signal
+                for param in params
+                if param.switch is not None and not switch_values[param.switch]
+            )
+        else:
+            self._switched_off = tuple(walk_readable_formats(self, _SIGNAL_FORMATS))
+
+    async def __on_unstage(self) -> None:
+        self._switched_off = ()
+
+    def __on_suppressed_datakeys(self) -> Mapping[str, DataKey | None]:
+        # By name at each call, as stage() may rename the signals
+        return {signal.name: None for signal in self._switched_off}
+
+    def get_nd_params(self) -> Sequence[NDParam]:
+        """Every scalar this plugin can compute, each with the switch that computes it.
+
+        These are stamped as NDAttributes in the HDF file. A readable signal is
+        only hidden when its switch is off if it is the `signal` of one of these.
+        Empty, as here, for a plugin that computes none.
+        """
+        return ()
+
+    def get_published_nd_params(self) -> list[NDParam]:
+        """The params whose signal is read, as switched at `stage()`.
+
+        These are what `ADHDFDataLogic` writes as NDAttributes and
+        `TimeSeriesDataLogic` publishes.
+        """
+        in_read = set(walk_readable_formats(self, _FORMATS_IN_READ))
+        read = in_read - set(self._switched_off)
+        return [param for param in self.get_nd_params() if param.signal in read]
+
+
+class NDROIIO(NDReadablePluginIO):
     """Plugin for taking a region of an NDArray.
 
     This mirrors the interface provided by ADCore/db/NDROI.template.
@@ -288,15 +383,15 @@ class NDROIIO(StandardReadable, NDPluginBaseIO):
     min_y: A[SignalRW[int], PvSuffix.rbv("MinY"), Format.CONFIG_SIGNAL]
     size_x: A[SignalRW[int], PvSuffix.rbv("SizeX"), Format.CONFIG_SIGNAL]
     size_y: A[SignalRW[int], PvSuffix.rbv("SizeY"), Format.CONFIG_SIGNAL]
-    size_z: A[SignalRW[int], PvSuffix.rbv("SizeZ")]
+    size_z: A[SignalRW[int], PvSuffix.rbv("SizeZ"), Format.CONFIG_SIGNAL]
 
-    bin_x: A[SignalRW[int], PvSuffix.rbv("BinX")]
-    bin_y: A[SignalRW[int], PvSuffix.rbv("BinY")]
-    bin_z: A[SignalRW[int], PvSuffix.rbv("BinZ")]
+    bin_x: A[SignalRW[int], PvSuffix.rbv("BinX"), Format.CONFIG_SIGNAL]
+    bin_y: A[SignalRW[int], PvSuffix.rbv("BinY"), Format.CONFIG_SIGNAL]
+    bin_z: A[SignalRW[int], PvSuffix.rbv("BinZ"), Format.CONFIG_SIGNAL]
 
     name_: A[SignalRW[str], PvSuffix.rbv("Name")]
 
-    min_z: A[SignalRW[int], PvSuffix.rbv("MinZ")]
+    min_z: A[SignalRW[int], PvSuffix.rbv("MinZ"), Format.CONFIG_SIGNAL]
 
     auto_size_x: A[SignalRW[bool], PvSuffix.rbv("AutoSizeX"), Format.CONFIG_SIGNAL]
     auto_size_y: A[SignalRW[bool], PvSuffix.rbv("AutoSizeY"), Format.CONFIG_SIGNAL]
@@ -315,12 +410,14 @@ class NDROIIO(StandardReadable, NDPluginBaseIO):
     enable_z: A[SignalRW[bool], PvSuffix.rbv("EnableZ"), Format.CONFIG_SIGNAL]
 
     enable_scale: A[SignalRW[bool], PvSuffix.rbv("EnableScale"), Format.CONFIG_SIGNAL]
-    scale: A[SignalRW[float], PvSuffix.rbv("Scale")]
-    data_type_out: A[SignalRW[ADBaseDataType], PvSuffix.rbv("DataTypeOut")]
+    scale: A[SignalRW[float], PvSuffix.rbv("Scale"), Format.CONFIG_SIGNAL]
+    data_type_out: A[
+        SignalRW[ADBaseDataType], PvSuffix.rbv("DataTypeOut"), Format.CONFIG_SIGNAL
+    ]
     collapse_dims: A[SignalRW[bool], PvSuffix.rbv("CollapseDims"), Format.CONFIG_SIGNAL]
 
 
-class NDStatsIO(StandardReadable, NDPluginBaseIO):
+class NDStatsIO(NDReadablePluginIO):
     """Plugin for computing statistics from an image or ROI within an image.
 
     This mirrors the interface provided by ADCore/db/NDStats.template.
@@ -348,6 +445,31 @@ class NDStatsIO(StandardReadable, NDPluginBaseIO):
     sigma: A[SignalR[float], PvSuffix("Sigma_RBV")]
     total: A[SignalR[float], PvSuffix("Total_RBV"), Format.HINTED_UNCACHED_SIGNAL]
     net: A[SignalR[float], PvSuffix("Net_RBV")]
+    # Time series. NDStats delegates its time series to an embedded
+    # NDPluginTimeSeries instance, the ts child, which has the controls, while the
+    # per-statistic arrays are named by NDStats itself at the plugin's own prefix.
+    # Each ts_<statistic> holds the series of that statistic and ts_timestamp holds
+    # the per-point acquisition times.
+    # These are not registered as readables: the scalars serve read(), and the
+    # arrays are consumed by TimeSeriesDataLogic as event pages.
+    ts_min_value: A[SignalR[Array1D[np.float64]], PvSuffix("TSMinValue")]
+    ts_min_x: A[SignalR[Array1D[np.float64]], PvSuffix("TSMinX")]
+    ts_min_y: A[SignalR[Array1D[np.float64]], PvSuffix("TSMinY")]
+    ts_max_value: A[SignalR[Array1D[np.float64]], PvSuffix("TSMaxValue")]
+    ts_max_x: A[SignalR[Array1D[np.float64]], PvSuffix("TSMaxX")]
+    ts_max_y: A[SignalR[Array1D[np.float64]], PvSuffix("TSMaxY")]
+    ts_mean_value: A[SignalR[Array1D[np.float64]], PvSuffix("TSMeanValue")]
+    ts_sigma: A[SignalR[Array1D[np.float64]], PvSuffix("TSSigma")]
+    ts_total: A[SignalR[Array1D[np.float64]], PvSuffix("TSTotal")]
+    ts_net: A[SignalR[Array1D[np.float64]], PvSuffix("TSNet")]
+    ts_centroid_x: A[SignalR[Array1D[np.float64]], PvSuffix("TSCentroidX")]
+    ts_centroid_y: A[SignalR[Array1D[np.float64]], PvSuffix("TSCentroidY")]
+    ts_sigma_x: A[SignalR[Array1D[np.float64]], PvSuffix("TSSigmaX")]
+    ts_sigma_y: A[SignalR[Array1D[np.float64]], PvSuffix("TSSigmaY")]
+    ts_sigma_xy: A[SignalR[Array1D[np.float64]], PvSuffix("TSSigmaXY")]
+    ts_timestamp: A[SignalR[Array1D[np.float64]], PvSuffix("TSTimestamp")]
+    # How many points the time series arrays hold (the waveforms' NELM)
+    ts_timestamp_nelm: A[SignalR[int], PvSuffix("TSTimestamp.NELM")]
     # Centroid statistics
     compute_centroid: A[
         SignalRW[bool], PvSuffix.rbv("ComputeCentroid"), Format.CONFIG_SIGNAL
@@ -403,6 +525,45 @@ class NDStatsIO(StandardReadable, NDPluginBaseIO):
     hist_entropy: A[SignalR[float], PvSuffix("HistEntropy_RBV")]
     histogram: A[SignalR[Array1D[np.float64]], PvSuffix("Histogram_RBV")]
 
+    def __init__(self, prefix: str = "", with_pvi: bool = False, name: str = ""):
+        # ts.ts_num_points sizes the buffer, ts.ts_acquire erases and starts it
+        # (writing 1 clears the arrays and resets ts.ts_current_point to 0),
+        # ts.ts_current_point reports progress and ts.ts_read posts the arrays while
+        # acquiring. The embedded plugin takes no points while its own
+        # ts.enable_callbacks is Disable, which is the IOC's default.
+        self.ts = NDTimeSeriesIO(f"{prefix}TS:")
+        super().__init__(prefix, with_pvi, name)
+
+    def get_nd_params(self) -> Sequence[NDParam]:
+        """The statistics, switched by `compute_statistics` or `compute_centroid`."""
+
+        def stat(
+            switch: SignalR[bool],
+            signal: SignalR[float],
+            param: str,
+            ts_signal: SignalR[Array1D[np.float64]],
+        ) -> NDParam:
+            return NDParam(signal, param, ts_signal=ts_signal, switch=switch)
+
+        basic, centroid = self.compute_statistics, self.compute_centroid
+        return [
+            stat(basic, self.min_value, "MIN_VALUE", self.ts_min_value),
+            stat(basic, self.min_x, "MIN_X", self.ts_min_x),
+            stat(basic, self.min_y, "MIN_Y", self.ts_min_y),
+            stat(basic, self.max_value, "MAX_VALUE", self.ts_max_value),
+            stat(basic, self.max_x, "MAX_X", self.ts_max_x),
+            stat(basic, self.max_y, "MAX_Y", self.ts_max_y),
+            stat(basic, self.mean_value, "MEAN_VALUE", self.ts_mean_value),
+            stat(basic, self.sigma, "SIGMA_VALUE", self.ts_sigma),
+            stat(basic, self.total, "TOTAL", self.ts_total),
+            stat(basic, self.net, "NET", self.ts_net),
+            stat(centroid, self.centroid_x, "CENTROIDX_VALUE", self.ts_centroid_x),
+            stat(centroid, self.centroid_y, "CENTROIDY_VALUE", self.ts_centroid_y),
+            stat(centroid, self.sigma_x, "SIGMAX_VALUE", self.ts_sigma_x),
+            stat(centroid, self.sigma_y, "SIGMAY_VALUE", self.ts_sigma_y),
+            stat(centroid, self.sigma_xy, "SIGMAXY_VALUE", self.ts_sigma_xy),
+        ]
+
 
 class NDROIStatNIO(StandardReadable, EpicsDevice):
     """Defines the parameters for a single ROI used for statistics calculation.
@@ -433,25 +594,116 @@ class NDROIStatNIO(StandardReadable, EpicsDevice):
     max_size_x: A[SignalR[int], PvSuffix("MaxSizeX_RBV")]
     max_size_y: A[SignalR[int], PvSuffix("MaxSizeY_RBV")]
     reset: A[SignalRW[bool], PvSuffix("Reset")]
+    # Time series of this ROI, filled while the plugin's time series acquires.
+    # These are not registered as readables: the scalars serve read(), and the
+    # arrays are consumed by TimeSeriesDataLogic as event pages.
+    ts_min_value: A[SignalR[Array1D[np.float64]], PvSuffix("TSMinValue")]
+    ts_max_value: A[SignalR[Array1D[np.float64]], PvSuffix("TSMaxValue")]
+    ts_mean_value: A[SignalR[Array1D[np.float64]], PvSuffix("TSMeanValue")]
+    ts_total: A[SignalR[Array1D[np.float64]], PvSuffix("TSTotal")]
+    ts_net: A[SignalR[Array1D[np.float64]], PvSuffix("TSNet")]
+    ts_timestamp: A[SignalR[Array1D[np.float64]], PvSuffix("TSTimestamp")]
+    # How many points the time series arrays hold (the waveforms' NELM)
+    ts_timestamp_nelm: A[SignalR[int], PvSuffix("TSTimestamp.NELM")]
 
 
-class NDROIStatIO(NDPluginBaseIO):
+class NDROIStatTSControl(SubsetEnum):
+    """What a write to the time series control of an `NDROIStatIO` does.
+
+    The values of the `TSControl` record in ADCore/db/NDROIStat.template that
+    `TimeSeriesDataLogic` uses.
+    """
+
+    ERASE_START = "Erase/Start"
+    STOP = "Stop"
+    READ = "Read"
+
+
+class NDROIStatIO(NDReadablePluginIO):
     """Plugin for calculating basic statistics for multiple ROIs.
 
     Each ROI is implemented as an instance of NDROIStatNIO,
-    and the collection of ROIs is held as a DeviceVector.
+    and the collection of ROIs is held as a DeviceVector. Each channel is
+    registered as a [](#StandardReadableFormat.CHILD) readable, so it reads the
+    scalars of its own formats.
+
+    `stage()` renames each channel to
+    `<plugin name>-<Name PV>`, with characters other than letters, digits and
+    underscores in the PV replaced by underscores, or the channel number if the
+    PV is empty.
 
     This mirrors the interface provided by ADCore/db/NDROIStat.template.
     See HTML docs at https://areadetector.github.io/areaDetector/ADCore/NDPluginROIStat.html
     """
 
     reset_all: A[SignalRW[bool], PvSuffix("ResetAll")]
+    # Time series control, shared by every channel. Writing ERASE_START to
+    # ts_control erases the arrays of every channel, resets ts_current_point to 0
+    # and starts acquiring, which stops by itself after ts_num_points frames.
+    ts_control: A[SignalRW[NDROIStatTSControl], PvSuffix("TSControl")]
+    ts_num_points: A[SignalRW[int], PvSuffix("TSNumPoints")]
+    ts_current_point: A[SignalR[int], PvSuffix("TSCurrentPoint")]
+    ts_acquiring: A[SignalR[bool], PvSuffix("TSAcquiring")]
 
     def __init__(self, prefix, num_channels=8, with_pvi=False, name=""):
-        self.channels = DeviceVector(
-            {i: NDROIStatNIO(f"{prefix}{i}:") for i in range(1, num_channels + 1)}
-        )
+        self._stage_funcs += (self.__on_stage,)
+        with self.add_children_as_readables():
+            self.channels = DeviceVector(
+                {i: NDROIStatNIO(f"{prefix}{i}:") for i in range(1, num_channels + 1)}
+            )
         super().__init__(prefix, with_pvi, name)
+
+    async def __on_stage(self) -> None:
+        """Name each channel after its Name PV, raising if two would clash."""
+        pv_names = await gather_dict(
+            {number: c.name_.get_value() for number, c in self.channels.items()}
+        )
+        names = {
+            number: re.sub(r"[^A-Za-z0-9_]", "_", pv_name) if pv_name else str(number)
+            for number, pv_name in pv_names.items()
+        }
+        counts = Counter(names.values())
+        clashes = sorted(name for name, count in counts.items() if count > 1)
+        if clashes:
+            raise ValueError(
+                f"{self.name}: more than one channel is named {clashes}, "
+                "so change the Name PV of all but one"
+            )
+        if self.name:
+            for number, name in names.items():
+                self.channels[number].set_name(
+                    f"{self.name}{self._child_name_separator}{name}",
+                    child_name_separator=self._child_name_separator,
+                )
+
+    def get_nd_params(self) -> Sequence[NDParam]:
+        """The statistics of each channel, switched by its `use`."""
+        return [
+            param
+            for number, channel in self.channels.items()
+            for param in self._channel_params(number, channel)
+        ]
+
+    def _channel_params(self, number: int, channel: NDROIStatNIO) -> list[NDParam]:
+        """The params of a channel, at its asyn address."""
+        addr = number - 1
+
+        def stat(
+            signal: SignalR[float],
+            param: str,
+            ts_signal: SignalR[Array1D[np.float64]],
+        ) -> NDParam:
+            return NDParam(
+                signal, param, addr=addr, ts_signal=ts_signal, switch=channel.use
+            )
+
+        return [
+            stat(channel.min_value, "ROISTAT_MIN_VALUE", channel.ts_min_value),
+            stat(channel.max_value, "ROISTAT_MAX_VALUE", channel.ts_max_value),
+            stat(channel.mean_value, "ROISTAT_MEAN_VALUE", channel.ts_mean_value),
+            stat(channel.total, "ROISTAT_TOTAL", channel.ts_total),
+            stat(channel.net, "ROISTAT_NET", channel.ts_net),
+        ]
 
 
 class NDTimeSeriesAcquireMode(StrictEnum):

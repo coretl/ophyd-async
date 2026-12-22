@@ -5,10 +5,12 @@ https://github.com/areaDetector/ADCore
 
 from ._acquire_logic import ADAcquireLogic, ADContAcqAcquireLogic
 from ._data_logic import (
+    ADDataFactory,
     ADHDFDataLogic,
     ADMultipartDataLogic,
     ADWriterFactory,
     NDArrayDescription,
+    TimeSeriesDataLogic,
 )
 from ._detector import AreaDetector, ContAcqDetector, find_proc_plugin
 from ._io import (
@@ -54,6 +56,7 @@ from ._io import (
     NDOverlayIO,
     NDOverlayNIO,
     NDOverlayShape,
+    NDParam,
     NDPluginBaseIO,
     NDPluginFileIO,
     NDPluginSortMode,
@@ -64,8 +67,10 @@ from ._io import (
     NDProcessIO,
     NDProcessWithTIFFIO,
     NDPvaIO,
+    NDReadablePluginIO,
     NDROIStatIO,
     NDROIStatNIO,
+    NDROIStatTSControl,
     NDScatterIO,
     NDScatterMethod,
     NDStatsIO,
@@ -83,7 +88,7 @@ from ._ndattribute import (
     NDAttributePvDbrType,
     ndattributes_to_xml,
 )
-from ._plan_stubs import setup_ndattributes, setup_ndstats_sum
+from ._plan_stubs import setup_ndattributes
 from ._trigger_logic import (
     ADContAcqTriggerLogic,
     prepare_exposures,
@@ -104,12 +109,15 @@ __all__ = [
     "NDPluginSortMode",
     "NDPluginBaseIO",
     "NDROIIO",
+    "NDParam",
+    "NDReadablePluginIO",
     "NDStatsIO",
     "NDROIStatNIO",
     "NDROIStatIO",
     "NDTimeSeriesAcquireMode",
     "NDTimeSeriesNIO",
     "NDTimeSeriesIO",
+    "NDROIStatTSControl",
     "NDCBFlushOnSoftTrgMode",
     "NDCircularBuffIO",
     "ADFileWriteMode",
@@ -168,7 +176,9 @@ __all__ = [
     "NDArrayDescription",
     "ADHDFDataLogic",
     "ADMultipartDataLogic",
+    "ADDataFactory",
     "ADWriterFactory",
+    "TimeSeriesDataLogic",
     # Detector
     "AreaDetector",
     "ContAcqDetector",
@@ -180,5 +190,4 @@ __all__ = [
     "NDAttributeParam",
     "ndattributes_to_xml",
     "setup_ndattributes",
-    "setup_ndstats_sum",
 ]

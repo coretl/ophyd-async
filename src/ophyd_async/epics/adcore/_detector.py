@@ -3,6 +3,7 @@ from functools import cached_property
 from typing import Generic
 
 from ophyd_async.core import (
+    BoundedDataLogic,
     DetectorAcquireLogic,
     DetectorLogic,
     DetectorTriggerLogic,
@@ -14,7 +15,7 @@ from ophyd_async.core import (
 from ophyd_async.core import StandardReadableFormat as Format
 
 from ._acquire_logic import ADContAcqAcquireLogic
-from ._data_logic import ADWriterFactory
+from ._data_logic import ADDataFactory
 from ._io import (
     ADBaseIO,
     ADBaseIOT,
@@ -27,11 +28,20 @@ from ._trigger_logic import ADContAcqTriggerLogic
 
 
 class AreaDetector(StandardDetector, Generic[ADBaseIOT]):
+    """An areaDetector driver, with its plugins and the data logics that serve it.
+
+    Every plugin of the detector is an attribute and registered as a `CHILD`
+    readable, as is each writer a factory makes. The factories are given all the
+    plugins, to parse their NDAttributes.
+
+    :param plugins: All the detector's plugins by attribute name.
+    """
+
     def __init__(
         self,
         driver: ADBaseIOT,
         prefix: str | None = None,
-        *writer_factories: ADWriterFactory,
+        *writer_factories: ADDataFactory,
         acquire_logic: DetectorAcquireLogic | None = None,
         trigger_logic: DetectorTriggerLogic | None = None,
         plugins: Mapping[str, NDPluginBaseIO] | None = None,
@@ -44,28 +54,34 @@ class AreaDetector(StandardDetector, Generic[ADBaseIOT]):
                 self._set_unique(plugin_name, plugin)
         self._trigger_logic = trigger_logic
         self._acquire_logic = acquire_logic
-        data_logics: list[UnboundedDataLogic] = []
+        plugin_list = list(plugins.values()) if plugins else []
+        writers: list[NDPluginBaseIO] = []
+        data_logics: list[BoundedDataLogic | UnboundedDataLogic] = []
         if writer_factories:
             if prefix is None:
                 raise ValueError("prefix is required when writer_factories are given")
-            names = [f.writer_name for f in writer_factories]
+            made = [
+                factory.build(prefix, driver, plugin_list)
+                for factory in writer_factories
+            ]
+            named_writers = [named for named, _ in made if named is not None]
+            names = [attr for attr, _ in named_writers]
             if len(names) != len(set(names)):
                 duplicates = sorted({n for n in names if names.count(n) > 1})
                 raise ValueError(
                     f"Duplicate writer_name(s) in writer_factories: {duplicates}"
                 )
-            plugin_list = list(plugins.values()) if plugins else []
-            for factory in writer_factories:
-                writer, data_logic = factory(prefix, driver, plugin_list)
-                self._set_unique(factory.writer_name, writer)
-                data_logics.append(data_logic)
+            for attr, writer in named_writers:
+                self._set_unique(attr, writer)
+                writers.append(writer)
+            data_logics = [data_logic for _, data_logic in made]
         self._data_logics = tuple(data_logics)
         # The driver is always wired up, so register it whole and let ADBaseIO
-        # declare which of its signals are configuration. Plugins are
-        # deliberately *not* registered: a detector normally carries far more
-        # plugins than are wired into the chain, so opt in per plugin with
-        # `set_readable_format(det.stats, Format.CHILD)` instead.
+        # declare which of its signals are configuration. So is each of the
+        # plugins and writers, whose own formats declare what they read.
         self.set_readable_format(self.driver, Format.CHILD)
+        for plugin in (*plugin_list, *writers):
+            self.set_readable_format(plugin, Format.CHILD)
         for signal in config_sigs:
             self.set_readable_format(signal, Format.CONFIG_SIGNAL)
         super().__init__(name=name)
@@ -171,10 +187,10 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
     :param num_frames_to_skip:
         Incoming frames to skip before each CB gate opening, defaults to 0
     :param plugins:
-        Additional areaDetector plugins to include. The `NDCircularBuffIO`
-        called "cb", or failing that the first one, gates acquisition. The
-        `NDProcessIO` called "proc", or failing that the first one, is used to
-        filter exposures into collections.
+        areaDetector plugins to add, each registered as a readable. The
+        `NDCircularBuffIO` called "cb", or failing that the first one, gates
+        acquisition. The `NDProcessIO` called "proc", or failing that the first
+        one, is used to filter exposures into collections.
     :param config_sigs: Additional signals to include in configuration
     :param name: Name for the detector device
     """
@@ -182,7 +198,7 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
     def __init__(
         self,
         prefix: str,
-        *writer_factories: ADWriterFactory,
+        *writer_factories: ADDataFactory,
         driver_cls: type[ADBaseIOT] = ADBaseIO,
         driver_suffix: str = "cam1:",
         num_frames_to_skip: int = 0,

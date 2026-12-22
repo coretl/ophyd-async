@@ -12,6 +12,8 @@ with `ReadableDataProvider`.
 [ADR 0025](0025-data-logics-start-providers.md) replaced `prepare_unbounded` with
 `start_provider`.
 
+Extended by [ADR 0028](0028-bounded-data-logic-tier.md), which added a bounded tier.
+
 ## Context
 
 The original `StandardDetector` implementation had several architectural issues:

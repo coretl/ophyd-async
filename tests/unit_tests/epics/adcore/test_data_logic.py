@@ -31,7 +31,7 @@ async def hdf_det(
     async with init_devices(mock=True):
         detector = adsimdetector.SimDetector(
             "PREFIX:",
-            adcore.ADWriterFactory.hdf(static_path_provider),
+            adcore.ADDataFactory.hdf(static_path_provider),
             plugins={"stats": adcore.NDStatsIO("PREFIX:STATS:")},
         )
     set_mock_value(detector.driver.array_size_x, 1024)
@@ -98,9 +98,10 @@ async def test_hdf_follows_the_plugin_when_not_enabling_it(
         always_enable=always_enable,
     )
 
+    await logic.ensure_ready()
     made = await logic.start_provider("det", 1, 0.1, 0)
     assert (made is not None) is makes_provider
-    # Starting switches the plugin on either way, and sitting out writes nothing
+    # Staging switches the plugin on only if told to, and sitting out writes nothing
     assert await writer.capture.get_value() is makes_provider
     assert await writer.enable_callbacks.get_value() is (
         EnableDisable.ENABLE if makes_provider else EnableDisable.DISABLE
@@ -122,10 +123,12 @@ async def test_a_writer_follows_its_plugin_by_default(
     plugin_enabled: EnableDisable,
     makes_provider: bool,
 ):
-    factory = getattr(adcore.ADWriterFactory, kind)(static_path_provider)
-    writer, logic = factory("PREFIX:", hdf_det.driver, [])
+    factory = getattr(adcore.ADDataFactory, kind)(static_path_provider)
+    named_writer, logic = factory.build("PREFIX:", hdf_det.driver, [])
+    assert named_writer is not None
+    attr, writer = named_writer
     async with init_devices(mock=True):
-        writer.set_name(kind)
+        writer.set_name(attr)
         await writer.connect(mock=True)
     set_mock_value(writer.file_path_exists, True)
     set_mock_value(writer.enable_callbacks, plugin_enabled)
@@ -149,7 +152,7 @@ async def test_hdf_writer_passes_parent_name_to_path_provider(tmp_path: Path):
     )
     async with init_devices(mock=True):
         det = adsimdetector.SimDetector(
-            "PREFIX:", adcore.ADWriterFactory.hdf(pp), name="sim_detector"
+            "PREFIX:", adcore.ADDataFactory.hdf(pp), name="sim_detector"
         )
 
     writer = det.get_plugin("hdf", adcore.NDPluginFileIO)
@@ -186,7 +189,6 @@ async def test_prepare_hdf(
             call.hdf.lazy_open.put(True),
             call.hdf.swmr_mode.put(True),
             call.hdf.xml_file_name.put(""),
-            call.hdf.enable_callbacks.put(EnableDisable.ENABLE),
             call.hdf.create_directory.put(0),
             call.hdf.file_path.put(f"{static_path_provider().directory_path}{os.sep}"),
             call.hdf.file_name.put("ophyd_async_tests"),
@@ -203,8 +205,8 @@ async def test_prepare_hdf(
 @pytest.mark.parametrize(
     "factory_cls,extension",
     [
-        (adcore.ADWriterFactory.jpeg, ".jpg"),
-        (adcore.ADWriterFactory.tiff, ".tiff"),
+        (adcore.ADDataFactory.jpeg, ".jpg"),
+        (adcore.ADDataFactory.tiff, ".tiff"),
     ],
 )
 async def test_prepare_multipart(
@@ -223,7 +225,6 @@ async def test_prepare_multipart(
         writer,
         [
             call.lazy_open.put(True),
-            call.enable_callbacks.put(EnableDisable.ENABLE),
             call.create_directory.put(0),
             call.file_path.put(f"{static_path_provider().directory_path}{os.sep}"),
             call.file_name.put("ophyd_async_tests"),
@@ -277,7 +278,7 @@ async def test_hdf_chunk_sized_from_flush_period(
     async with init_devices(mock=True):
         det = adsimdetector.SimDetector(
             "PREFIX:",
-            adcore.ADWriterFactory.hdf(
+            adcore.ADDataFactory.hdf(
                 static_path_provider, max_chunk_bytes=max_chunk_bytes
             ),
             # Averages the exposures of each collection into one frame
@@ -303,7 +304,7 @@ async def test_hdf_chunk_sized_from_flush_period(
     assert await writer.num_frames_flush.get_value() == expected_frames_per_chunk
     assert await writer.nd_attribute_chunk.get_value() == 16384
     await det.kickoff()
-    (sr, *_) = [doc async for doc in det.collect_asset_docs(3)]
+    (sr, *_) = [doc async for doc in det.collect_asset_docs(3)]  # pyright: ignore[reportAttributeAccessIssue]
     await det.unstage()
     assert sr[0] == "stream_resource"
     assert sr[1]["parameters"]["chunk_shape"] == (
@@ -320,7 +321,7 @@ async def ioc_chunking_det(
     async with init_devices(mock=True):
         detector = adsimdetector.SimDetector(
             "PREFIX:",
-            adcore.ADWriterFactory.hdf(static_path_provider, calculate_chunking=False),
+            adcore.ADDataFactory.hdf(static_path_provider, calculate_chunking=False),
         )
     set_mock_value(detector.driver.array_size_x, 1024)
     set_mock_value(detector.driver.array_size_y, 768)
@@ -351,7 +352,7 @@ async def test_hdf_without_calculate_chunking_uses_the_ioc_chunks(
         TriggerInfo(livetime=0.01, number_of_events=3, flush_period=0.5)
     )
 
-    (sr, *_) = [doc async for doc in ioc_chunking_det.collect_asset_docs(3)]
+    (sr, *_) = [doc async for doc in ioc_chunking_det.collect_asset_docs(3)]  # pyright: ignore[reportAttributeAccessIssue]
     assert sr[0] == "stream_resource"
     assert sr[1]["parameters"]["chunk_shape"] == (expected_chunk, 768, 1024)
     assert await writer.num_frames_flush.get_value() == expected_chunk
@@ -377,9 +378,9 @@ async def test_hdf_compressed_ioc_chunk_of_many_frames_raises(
 @pytest.mark.parametrize(
     "factory_cls,is_hdf",
     [
-        (adcore.ADWriterFactory.hdf, True),
-        (adcore.ADWriterFactory.jpeg, False),
-        (adcore.ADWriterFactory.tiff, False),
+        (adcore.ADDataFactory.hdf, True),
+        (adcore.ADDataFactory.jpeg, False),
+        (adcore.ADDataFactory.tiff, False),
     ],
 )
 async def test_can_specify_different_uri_and_path(
@@ -401,7 +402,7 @@ async def test_can_specify_different_uri_and_path(
     await det.stage()
     await det.prepare(TriggerInfo())
     await det.kickoff()
-    docs = [doc async for doc in det.collect_asset_docs(1)]
+    docs = [doc async for doc in det.collect_asset_docs(1)]  # pyright: ignore[reportAttributeAccessIssue]
     await det.unstage()
 
     # Make sure we set the write path to the directory_path attr from our path info
@@ -436,9 +437,9 @@ async def test_can_specify_different_uri_and_path(
 @pytest.mark.parametrize(
     "factory_cls,is_hdf",
     [
-        (adcore.ADWriterFactory.hdf, True),
-        (adcore.ADWriterFactory.jpeg, False),
-        (adcore.ADWriterFactory.tiff, False),
+        (adcore.ADDataFactory.hdf, True),
+        (adcore.ADDataFactory.jpeg, False),
+        (adcore.ADDataFactory.tiff, False),
     ],
 )
 async def test_can_override_uri_with_different_path_semantics(
@@ -460,7 +461,7 @@ async def test_can_override_uri_with_different_path_semantics(
     await det.stage()
     await det.prepare(TriggerInfo())
     await det.kickoff()
-    docs = [doc async for doc in det.collect_asset_docs(1)]
+    docs = [doc async for doc in det.collect_asset_docs(1)]  # pyright: ignore[reportAttributeAccessIssue]
     await det.unstage()
 
     assert await writer.file_path.get_value() == f"{write_path}{expected_separator}"
@@ -601,7 +602,7 @@ async def test_multipart_start_waits_for_num_captured_to_read_zero(
 ):
     async with init_devices(mock=True):
         det = adsimdetector.SimDetector(
-            "PREFIX:", adcore.ADWriterFactory.tiff(static_path_provider)
+            "PREFIX:", adcore.ADDataFactory.tiff(static_path_provider)
         )
     writer = det.get_plugin("tiff", adcore.NDPluginFileIO)
     set_mock_value(writer.file_path_exists, True)
@@ -617,3 +618,79 @@ async def test_multipart_start_waits_for_num_captured_to_read_zero(
         mimetype="multipart/related;type=image/tiff",
     )
     await _start_waits_for_a_zero_counter(logic, writer.num_captured)
+
+
+@pytest.mark.parametrize("datakey_suffix", ["", "-suffix"])
+async def test_hdf_writes_the_ndattributes_of_its_sources_and_parses_the_others(
+    static_path_provider: StaticPathProvider, datakey_suffix: str
+):
+    listed = adcore.NDStatsIO("PREFIX:LISTED:")
+    unlisted = adcore.NDStatsIO("PREFIX:UNLISTED:")
+    async with init_devices(mock=True):
+        det = adsimdetector.SimDetector(
+            "PREFIX:",
+            adcore.ADDataFactory.hdf(
+                static_path_provider,
+                ndattribute_sources=[listed],
+                datakey_suffix=datakey_suffix,
+            ),
+            plugins={"listed": listed, "unlisted": unlisted},
+            name="det",
+        )
+    set_mock_value(det.driver.array_size_x, 1024)
+    set_mock_value(det.driver.array_size_y, 768)
+    set_mock_value(det.get_plugin("hdf", adcore.NDFileHDF5IO).file_path_exists, True)
+    # Opt the unlisted plugin out of being read, so only the file could name it
+    det.set_readable_format(unlisted, None)
+    for stats in (listed, unlisted):
+        set_mock_value(stats.enable_callbacks, EnableDisable.ENABLE)
+        set_mock_value(stats.compute_statistics, True)
+    set_mock_value(listed.nd_attributes_file_nelm, 2048)
+    # Names that the unlisted plugin was told to stamp are prefixed by the image's
+    # datakey to make their datakeys
+    unlisted_attributes = [
+        adcore.NDAttributeParam(
+            name="free-form", param="TOTAL", datatype=adcore.NDAttributeDataType.DOUBLE
+        )
+    ]
+    set_mock_value(
+        unlisted.nd_attributes_file, adcore.ndattributes_to_xml(unlisted_attributes)
+    )
+    await det.stage()
+    await det.prepare(TriggerInfo())
+
+    datakeys = set(await det.describe())
+
+    assert "det-listed-total" in datakeys
+    assert f"det{datakey_suffix}-free-form" in datakeys
+    assert not [key for key in datakeys if key.startswith("det-unlisted")]
+    # The listed plugin's file was written, the unlisted plugin's left as set
+    assert "det-listed-total" in await listed.nd_attributes_file.get_value()
+    assert await unlisted.nd_attributes_file.get_value() == (
+        adcore.ndattributes_to_xml(unlisted_attributes)
+    )
+
+
+async def test_hdf_raises_if_the_ndattributes_xml_does_not_fit_the_plugin(
+    static_path_provider: StaticPathProvider,
+):
+    stats = adcore.NDStatsIO("PREFIX:STATS:")
+    async with init_devices(mock=True):
+        det = adsimdetector.SimDetector(
+            "PREFIX:",
+            adcore.ADDataFactory.hdf(static_path_provider, ndattribute_sources=[stats]),
+            plugins={"stats": stats},
+            name="det",
+        )
+    set_mock_value(det.get_plugin("hdf", adcore.NDFileHDF5IO).file_path_exists, True)
+    set_mock_value(stats.enable_callbacks, EnableDisable.ENABLE)
+    set_mock_value(stats.compute_statistics, True)
+    set_mock_value(stats.nd_attributes_file_nelm, 100)
+    await det.stage()
+
+    with pytest.raises(
+        ValueError,
+        match=r"PREFIX:STATS:NDAttributesFile is \d+ characters but the waveform "
+        r"holds 100: raise XMLSIZE",
+    ):
+        await det.prepare(TriggerInfo())

@@ -6,6 +6,8 @@ Date: 2026-07-17
 
 Accepted
 
+Extended by [ADR 0028](0028-bounded-data-logic-tier.md), which adds a bounded tier.
+
 ## Context
 
 [ADR 0012](0012-detector-rewrite.md) moved data production into `DetectorDataLogic`.

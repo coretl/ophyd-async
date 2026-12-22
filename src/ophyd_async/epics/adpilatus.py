@@ -21,7 +21,7 @@ from ophyd_async.core import (
 from .adcore import (
     ADAcquireLogic,
     ADBaseIO,
-    ADWriterFactory,
+    ADDataFactory,
     AreaDetector,
     NDPluginBaseIO,
     NDProcessIO,
@@ -142,9 +142,9 @@ class PilatusDetector(AreaDetector[PilatusDriverIO]):
         `PilatusTriggerMode.MULT_TRIGGER` for one image per trigger pulse.
     :param driver_suffix: Suffix for the driver PV, defaults to "cam1:"
     :param plugins:
-        Additional areaDetector plugins to include. The `NDProcessIO` called
-        "proc", or failing that the first one, is used to filter exposures into
-        collections.
+        areaDetector plugins to add, each registered as a readable. The
+        `NDProcessIO` called "proc", or failing that the first one, is used to
+        filter exposures into collections.
     :param config_sigs: Additional signals to include in configuration
     :param name: Name for the detector device
     """
@@ -152,7 +152,7 @@ class PilatusDetector(AreaDetector[PilatusDriverIO]):
     def __init__(
         self,
         prefix: str,
-        *writer_factories: ADWriterFactory,
+        *writer_factories: ADDataFactory,
         readout_time: PilatusReadoutTime = PilatusReadoutTime.PILATUS3,
         edge_trigger_mode: PilatusTriggerMode = PilatusTriggerMode.EXT_TRIGGER,
         driver_suffix="cam1:",

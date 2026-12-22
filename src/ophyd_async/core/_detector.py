@@ -24,14 +24,19 @@ from bluesky.protocols import (
     Hints,
     Reading,
     Stageable,
+    Status,
     StreamAsset,
     Triggerable,
-    WritesStreamAssets,
 )
 from event_model import DataKey
+from event_model.documents import PartialEventPage
 from pydantic import Field, PositiveInt, model_validator
 
-from ._data_providers import DataProvider, StreamableDataProvider
+from ._data_providers import (
+    DataProvider,
+    PageableDataProvider,
+    StreamableDataProvider,
+)
 from ._flyable import KICKED_OFF, NOT_PREPARED, FlyableLogic, StandardFlyable
 from ._readable import (
     StandardReadable,
@@ -52,6 +57,7 @@ from ._utils import (
     gather_dict,
     get_unique,
     merge_dicts,
+    merge_gathered_dicts,
 )
 
 
@@ -320,13 +326,20 @@ DataProviderT = TypeVar("DataProviderT", bound=DataProvider)
 class DetectorDataLogic(ABC, Generic[DataProviderT]):
     """Base class for detector data logic: do not inherit from it directly.
 
-    Inherit from [](#UnboundedDataLogic).
+    Inherit from [](#BoundedDataLogic) or [](#UnboundedDataLogic), which say
+    whether the data source needs to know how many collections to take.
 
-    At the first `prepare()` after `stage()` the detector starts every data
-    logic. The logics that return a provider serve the stage. At each later
-    `prepare()` they are started again only if their provider cannot carry over
-    (see [](#UnboundedDataLogic)).
+    At the first `prepare()` after `stage()` the detector starts every
+    unbounded data logic, then every bounded one, handing each bounded logic the
+    datakeys the unbounded providers already make. The logics that return a
+    provider serve the stage. At each later `prepare()` the bounded ones are
+    started again, and the unbounded ones only if their provider cannot carry
+    over (see [](#UnboundedDataLogic)).
     The provider describes and publishes what is being written.
+
+    Whether the data is published as stream assets or event pages is the type
+    of the provider that is returned, not a declaration on the logic, so one
+    logic may produce either depending on the scan.
 
     A source that produces a single value per event, like a plugin scalar, needs
     no data logic at all: register its signal with
@@ -362,6 +375,46 @@ class DetectorDataLogic(ABC, Generic[DataProviderT]):
         return None
 
 
+class BoundedDataLogic(DetectorDataLogic[DataProviderT]):
+    """A data logic whose source must be told how many collections to take.
+
+    For a finite buffer, like an areaDetector stats time series. It is started
+    after the unbounded logics, so it can leave out datakeys they already make.
+    At each step point after the first the detector stops it and starts a new
+    provider, so a buffer holding the last point's data is cleared. That provider
+    must make the same datakeys as the first, which is not checked.
+    """
+
+    @abstractmethod
+    async def start_provider(
+        self,
+        name: str,
+        existing_datakeys: Sequence[str],
+        num_collections: int,
+        collections_per_event: int,
+        collection_period: float,
+        flush_period: float,
+    ) -> DataProviderT | None:
+        """Start writing and return a new provider describing what is written.
+
+        Return a [](#StreamableDataProvider) to publish stream assets, or a
+        [](#PageableDataProvider) to publish event pages, made for
+        `collections_per_event`. The provider must make none of
+        `existing_datakeys`. Return `None`, without writing, if there is nothing
+        left to make: this is not an error and is not warned about.
+
+        :param name: the detector name, which prefixes every datakey
+        :param existing_datakeys: the datakeys the unbounded providers make
+        :param num_collections: how many collections the scan takes
+        :param collections_per_event: how many collections make up one event
+        :param collection_period: seconds per collection,
+            `exposures_per_collection * (livetime + deadtime)`, for sizing
+            chunks (0 means "use whatever is currently set on the hardware")
+        :param flush_period: how often to flush
+        """
+        raise NotImplementedError(self)
+
+
 class UnboundedDataLogic(DetectorDataLogic[DataProviderT]):
     """A data logic whose source takes data for as long as it is told to.
 
@@ -383,8 +436,9 @@ class UnboundedDataLogic(DetectorDataLogic[DataProviderT]):
     ) -> DataProviderT | None:
         """Start writing and return a new provider describing what is written.
 
-        Return a [](#StreamableDataProvider) made for `collections_per_event`
-        to publish stream assets. Return `None`, without writing, to sit out the
+        Return a [](#StreamableDataProvider) to publish stream assets, or a
+        [](#PageableDataProvider) to publish event pages, made for
+        `collections_per_event`. Return `None`, without writing, to sit out the
         scans of this stage, for instance a plugin that is switched off: this is
         not an error and is not warned about.
 
@@ -397,6 +451,32 @@ class UnboundedDataLogic(DetectorDataLogic[DataProviderT]):
             sizing chunks and flushing
         """
         raise NotImplementedError(self)
+
+
+def _merge_pages(
+    pages: Sequence[tuple[PageableDataProvider, PartialEventPage | None]],
+) -> PartialEventPage | None:
+    """Merge one page per pageable provider into a single page.
+
+    `None` if every provider returned `None`. Raises if only some did, if the
+    pages hold different numbers of events, or if a key appears twice.
+    """
+    if all(page is None for _, page in pages):
+        return None
+    # A None page has length None, so a mix of None and real pages differs too
+    lengths = {
+        f"{type(provider).__name__}[{i}]": len(page["time"]) if page else None
+        for i, (provider, page) in enumerate(pages)
+    }
+    get_unique(lengths, "numbers of events")
+    made = [page for _, page in pages if page]
+    # Each event happened when the last of its providers' data arrived
+    times = zip(*(page["time"] for page in made), strict=True)
+    return {
+        "data": merge_dicts(page["data"] for page in made),
+        "timestamps": merge_dicts(page["timestamps"] for page in made),
+        "time": [max(t) for t in times],
+    }
 
 
 @dataclass
@@ -426,9 +506,15 @@ class DetectorCtx:
 
     # Filled in by prepare() when it starts the data providers
 
+    #: The bounded data logics of this stage: those that returned a provider
+    #: when last started
+    bounded_logics: tuple[BoundedDataLogic[Any], ...] = ()
     #: The unbounded data logics of this stage: those that returned a provider
     #: when last started
     unbounded_logics: tuple[UnboundedDataLogic[Any], ...] = ()
+    #: The providers `bounded_logics` started for this prepare, one per logic.
+    #: Restarted at each step point after the first
+    bounded_providers: tuple[DataProvider, ...] = ()
     #: The providers `unbounded_logics` started, one per logic. Carried over from
     #: the previous prepare if made for the same collections per event,
     #: collection period and flush period, and all have written the same whole
@@ -436,6 +522,8 @@ class DetectorCtx:
     unbounded_providers: tuple[DataProvider, ...] = ()
     #: The datakeys of every provider, the same at every prepare of the stage
     datakeys: dict[str, DataKey] = field(default_factory=dict)
+    #: The datakeys `unbounded_providers` make, which the bounded ones leave out
+    unbounded_datakeys: list[str] = field(default_factory=list)
     #: The collections every unbounded data logic had written at the end of
     #: prepare()
     unbounded_start_collections: int = 0
@@ -444,6 +532,9 @@ class DetectorCtx:
 
     #: How many trigger()s this prepare has served
     triggers: int = 0
+    #: The readings of `DetectorLogic.get_readings` at the current step point,
+    #: `None` until read
+    readings: dict[str, Reading] | None = None
     #: The acquire logic's `acquire()`, run to its yield by prepare() for
     #: external triggering
     external_acquire_gen: AsyncGenerator[None, None] | None = None
@@ -478,7 +569,10 @@ async def _stop_logics(logics: Sequence[DetectorDataLogic[Any]]) -> None:
 async def _start_unbounded(
     ctx: DetectorCtx, logics: Sequence[UnboundedDataLogic[Any]]
 ) -> None:
-    """Start `logics`, keeping those that return a provider in `ctx`."""
+    """Start `logics`, keeping those that return a provider in `ctx`.
+
+    Their datakeys are kept as `ctx.unbounded_datakeys`.
+    """
     providers = await _gather_or_cancel_all(
         [
             dl.start_provider(
@@ -491,6 +585,33 @@ async def _start_unbounded(
         ]
     )
     ctx.unbounded_logics, ctx.unbounded_providers = _only_started(logics, providers)
+    ctx.unbounded_datakeys = list(
+        await _datakeys(ctx.unbounded_logics, ctx.unbounded_providers)
+    )
+
+
+async def _start_bounded(
+    ctx: DetectorCtx, logics: Sequence[BoundedDataLogic[Any]]
+) -> None:
+    """Start `logics`, keeping those that return a provider in `ctx`.
+
+    Their providers leave out `ctx.unbounded_datakeys`.
+    """
+    number_of_collections = ctx.number_of_events * ctx.collections_per_event
+    providers = await _gather_or_cancel_all(
+        [
+            dl.start_provider(
+                ctx.name,
+                ctx.unbounded_datakeys,
+                number_of_collections,
+                ctx.collections_per_event,
+                ctx.collection_period,
+                ctx.flush_period,
+            )
+            for dl in logics
+        ]
+    )
+    ctx.bounded_logics, ctx.bounded_providers = _only_started(logics, providers)
 
 
 DataLogicT = TypeVar("DataLogicT", bound=DetectorDataLogic[Any])
@@ -535,16 +656,38 @@ async def _can_reuse_unbounded(previous_ctx: DetectorCtx, ctx: DetectorCtx) -> b
     return len(set(written)) <= 1 and all(n % cpe == 0 for n in written)
 
 
+def _bounded_origin(ctx: DetectorCtx) -> int:
+    """The events written before the bounded providers were last started.
+
+    The step points before the current one, as each point restarts them, and 0
+    in a fly scan.
+    """
+    return max(ctx.triggers - 1, 0)
+
+
 def _collections_offset(ctx: DetectorCtx) -> dict[SignalR[int], int]:
     """The offset from each provider's `collections_written_signal` to the scan count.
 
-    Added to `collections_written_signal` it gives the collections since `prepare()`,
-    as a provider counts from before `prepare()`.
+    Added to `collections_written_signal` it gives the collections since
+    `prepare()`: positive for a bounded data logic, which only counts from the
+    current step point, and negative for an unbounded one, which counts from
+    before `prepare()`.
     """
+    cpe = ctx.collections_per_event
+    bounded = _bounded_origin(ctx) * cpe
+    unbounded = -ctx.unbounded_start_collections
     return {
-        p.collections_written_signal: -ctx.unbounded_start_collections
-        for p in ctx.unbounded_providers
+        **{p.collections_written_signal: bounded for p in ctx.bounded_providers},
+        **{p.collections_written_signal: unbounded for p in ctx.unbounded_providers},
     }
+
+
+def _provider_ends(ctx: DetectorCtx, index: int) -> Iterator[tuple[DataProvider, int]]:
+    """Each serving provider, with event `index` counted from its origin."""
+    for provider in ctx.bounded_providers:
+        yield provider, index - _bounded_origin(ctx)
+    for provider in ctx.unbounded_providers:
+        yield provider, index
 
 
 async def _no_acquisition() -> AsyncGenerator[None, None]:
@@ -577,11 +720,19 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         *,
         trigger: DetectorTriggerLogic | None = None,
         acquire: DetectorAcquireLogic | None = None,
-        data: Sequence[UnboundedDataLogic[Any]] = (),
+        data: Sequence[BoundedDataLogic[Any] | UnboundedDataLogic[Any]] = (),
     ) -> None:
+        for dl in data:
+            if isinstance(dl, BoundedDataLogic) == isinstance(dl, UnboundedDataLogic):
+                raise TypeError(
+                    f"{dl!r} must inherit from exactly one of BoundedDataLogic and "
+                    "UnboundedDataLogic"
+                )
         self._trigger = trigger
         self._acquire = acquire
-        self._unbounded = tuple(data)
+        self._data = tuple(data)
+        self._bounded = tuple(dl for dl in data if isinstance(dl, BoundedDataLogic))
+        self._unbounded = tuple(dl for dl in data if isinstance(dl, UnboundedDataLogic))
         #: The trigger types the trigger logic implements.
         self.supported_triggers = _get_supported_triggers(trigger)
         #: Whether the trigger logic can calculate a deadtime.
@@ -621,7 +772,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         """Make every data logic and the detector ready, in parallel."""
         await _gather_or_cancel_all(
             [
-                *(dl.ensure_ready() for dl in self._unbounded),
+                *(dl.ensure_ready() for dl in self._data),
                 *([self._acquire.ensure_ready()] if self._acquire else []),
             ]
         )
@@ -635,7 +786,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         period, which is read back from the trigger logic when `value` leaves the
         livetime at 0, and the collection timeout worked out from it. An
         externally triggered detector is armed last, after the data logics are
-        started so their writers are ready.
+        started so their buffers are sized.
         """
         await self._prepare_trigger_logic(value)
         # After preparing the trigger logic, as the hardware then holds the
@@ -718,29 +869,40 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
     ) -> None:
         """Start the data providers for this scan.
 
-        At the first `prepare()` of a stage every data logic is started, and the
-        logics that return a provider serve the rest of the stage. At a later
-        `prepare()` the providers of `previous_ctx` carry over if they were made
-        for the same name, collections per event, collection period and flush
-        period, and have all written the same whole number of events, and are
-        restarted otherwise. Every provider then starts new stream resources at
-        `ctx.unbounded_start_collections`, so each run has its own.
+        At the first `prepare()` of a stage every unbounded data logic is
+        started, then every bounded one, leaving out the datakeys the unbounded
+        providers make. The logics that return a provider serve the rest of the
+        stage. At a later `prepare()` the unbounded providers of `previous_ctx`
+        carry over if they were made for the same name, collections per event,
+        collection period and flush period, and have all written the same whole
+        number of events, and are restarted otherwise; the bounded ones are
+        always restarted. Every unbounded provider then starts
+        new stream resources at `ctx.unbounded_start_collections`, so each run
+        has its own.
 
         :raises RuntimeError: at a later `prepare()`, if the logics now make
             different datakeys from `previous_ctx`.
         """
         if previous_ctx is None:
-            # Fresh stage: start every logic
+            # Fresh stage: start every logic, unbounded first
             await _start_unbounded(ctx, self._unbounded)
+            await _start_bounded(ctx, self._bounded)
         elif await _can_reuse_unbounded(previous_ctx, ctx):
-            # Reuse the providers
+            # Reuse the unbounded providers, restart the bounded ones
             ctx.unbounded_logics = previous_ctx.unbounded_logics
             ctx.unbounded_providers = previous_ctx.unbounded_providers
+            ctx.unbounded_datakeys = previous_ctx.unbounded_datakeys
+            await _stop_logics(previous_ctx.bounded_logics)
+            await _start_bounded(ctx, previous_ctx.bounded_logics)
         else:
             # Restart every logic that served the first prepare
             await _stop_logics(previous_ctx.unbounded_logics)
+            await _stop_logics(previous_ctx.bounded_logics)
             await _start_unbounded(ctx, previous_ctx.unbounded_logics)
-        ctx.datakeys = await _datakeys(ctx.unbounded_logics, ctx.unbounded_providers)
+            await _start_bounded(ctx, previous_ctx.bounded_logics)
+        logics = ctx.unbounded_logics + ctx.bounded_logics
+        providers = ctx.unbounded_providers + ctx.bounded_providers
+        ctx.datakeys = await _datakeys(logics, providers)
         if previous_ctx is not None:
             before = previous_ctx.datakeys
             if missing_or_extra := sorted(set(before) ^ ctx.datakeys.keys()):
@@ -751,6 +913,21 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
                     "the same datakeys for all of it, so unstage() and stage() to "
                     "change what it makes"
                 )
+        # TODO: delete this check if the run bundler learns to collect both from
+        # one device (bluesky/bluesky#2111), with the prepare() override. See ADR 0028.
+        # The bundler picks the collect verb from the static type, so a mix drops pages
+        if all(self.produces(ctx)):
+            pageable = await merge_gathered_dicts(
+                p.make_datakeys()
+                for p in providers
+                if isinstance(p, PageableDataProvider)
+            )
+            raise TypeError(
+                f"The detector would produce {sorted(pageable)} as event pages and "
+                "the rest of its data as stream assets; bluesky collects only one "
+                "of them from a detector, so its stream assets must make these "
+                "datakeys too, or a data logic must not serve this scan"
+            )
         # Every unbounded data logic has written the same: they all started
         # together, after stage() stopped them all, or carried over having done so
         written = await _unbounded_written(ctx)
@@ -776,7 +953,12 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
                 yield update
 
     async def step(self, ctx: DetectorCtx) -> AsyncGenerator[WatcherUpdate, None]:
-        """Take one step point's exposures and wait for them to be written."""
+        """Take one step point's exposures and wait for them to be written.
+
+        At each point after the first the bounded providers are restarted, so a
+        buffer holding the last point's data is cleared. Unbounded providers
+        keep counting.
+        """
         if ctx.number_of_events != 1:
             raise ValueError(
                 "trigger() is not supported for multiple events, the detector was "
@@ -788,7 +970,12 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
                 "An externally triggered detector must be prepared again before "
                 "each trigger()"
             )
+        # prepare() started the bounded providers for the first point
+        if ctx.triggers:
+            await _stop_logics(ctx.bounded_logics)
+            await _start_bounded(ctx, ctx.bounded_logics)
         ctx.triggers += 1
+        ctx.readings = None
         async with self._acquiring(ctx):
             async for update in self._wait_for(
                 ctx, ctx.triggers - 1, ctx.triggers, divisor=1
@@ -862,7 +1049,7 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         """Stop every data logic and the detector."""
         await _gather_or_cancel_all(
             [
-                *(dl.ensure_stopped() for dl in self._unbounded),
+                *(dl.ensure_stopped() for dl in self._data),
                 *([self._acquire.ensure_stopped()] if self._acquire else []),
             ]
         )
@@ -877,18 +1064,48 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
             is asked if `None`
         """
         if ctx is None:
-            return [
-                field for dl in self._unbounded for field in dl.get_hinted_fields(name)
-            ]
-        return [
+            return [field for dl in self._data for field in dl.get_hinted_fields(name)]
+        fields = (
             field
-            for dl in ctx.unbounded_logics
+            for dl in ctx.unbounded_logics + ctx.bounded_logics
             for field in dl.get_hinted_fields(ctx.name)
             if field in ctx.datakeys
-        ]
+        )
+        # A bounded logic may hint a datakey an unbounded provider makes
+        return list(dict.fromkeys(fields))
+
+    def produces(self, ctx: DetectorCtx) -> tuple[bool, bool]:
+        """Whether the serving providers make (stream assets, event pages)."""
+        providers = ctx.unbounded_providers + ctx.bounded_providers
+        return (
+            any(isinstance(p, StreamableDataProvider) for p in providers),
+            any(isinstance(p, PageableDataProvider) for p in providers),
+        )
+
+    async def get_readings(self, ctx: DetectorCtx) -> dict[str, Reading]:
+        """Read the current step point's event from each pageable provider.
+
+        Makes the page up to the end of the point and reads its last event. The
+        readings are kept in `ctx`, so a repeat read at the same point returns
+        them again.
+        """
+        if ctx.readings is None:
+            ctx.readings = {}
+            async for page in self.event_pages(ctx, ctx.triggers):
+                ctx.readings = {
+                    key: Reading(
+                        value=values[-1], timestamp=page["timestamps"][key][-1]
+                    )
+                    for key, values in page["data"].items()
+                }
+        return ctx.readings
 
     async def get_written_index(self, ctx: DetectorCtx) -> int:
-        """The events every serving data logic has written since `prepare()`."""
+        """The events every serving data logic has written since `prepare()`.
+
+        In a step scan this counts every point, though the bounded data logics
+        only hold the current one.
+        """
         offsets = _collections_offset(ctx)
         written = await gather_dict({s: s.get_value() for s in offsets})
         collections = min((written[s] + o for s, o in offsets.items()), default=0)
@@ -902,12 +1119,41 @@ class DetectorLogic(FlyableLogic[TriggerInfo, DetectorCtx]):
         `None` collects a step scan to the end of its point, and a fly scan up to
         `get_written_index`.
         """
+        for p, end in _provider_ends(ctx, await self._collect_end(ctx, index)):
+            if isinstance(p, StreamableDataProvider):
+                async for doc in p.make_stream_docs(end):
+                    yield doc
+
+    async def event_pages(
+        self, ctx: DetectorCtx, index: int | None
+    ) -> AsyncIterator[PartialEventPage]:
+        """One page merging each pageable provider's events up to event `index`.
+
+        `None` collects a step scan to the end of its point, and a fly scan up to
+        `get_written_index`.
+        """
+        providers = [
+            (p, end)
+            for p, end in _provider_ends(ctx, await self._collect_end(ctx, index))
+            if isinstance(p, PageableDataProvider)
+        ]
+        pages = await asyncio.gather(*(p.make_page(end) for p, end in providers))
+        merged = _merge_pages(
+            [(p, page) for (p, _), page in zip(providers, pages, strict=True)]
+        )
+        # None if no provider has new events
+        if merged:
+            yield merged
+
+    async def _collect_end(self, ctx: DetectorCtx, index: int | None) -> int:
+        """The event a collect publishes up to, counted since `prepare()`.
+
+        `index` if given, else in a step scan the step point `trigger()` waited
+        for, or `get_written_index` in a fly scan.
+        """
         if index is None:
             index = ctx.triggers or await self.get_written_index(ctx)
-        for p in ctx.unbounded_providers:
-            if isinstance(p, StreamableDataProvider):
-                async for doc in p.make_stream_docs(index):
-                    yield doc
+        return index
 
 
 class StandardDetector(
@@ -916,7 +1162,6 @@ class StandardDetector(
     Stageable,
     Triggerable,
     Collectable,
-    WritesStreamAssets,
     HasHints,
 ):
     """Detector base class for step and fly scanning detectors.
@@ -954,6 +1199,11 @@ class StandardDetector(
     and `get_index()` raise until a `prepare()` has succeeded. An
     externally triggered detector is prepared again before each `trigger()`.
     After any verb raises, `unstage()` and `stage()` it before using it again.
+
+    `WritesStreamAssets` (and its `collect_asset_docs`) and
+    `EventPageCollectable` (and its `collect_pages`) are *not* inherited: which
+    of them applies depends on what the data logics produce for a given scan, so
+    whichever it is gets bound as an instance attribute by `prepare()`.
     """
 
     def __init__(self, *args, **kwargs) -> None:
@@ -988,7 +1238,7 @@ class StandardDetector(
         if self._ctx is not NOT_PREPARED and self._ctx.external_acquire_gen:
             await self._ctx.external_acquire_gen.aclose()
 
-    def __on_suppressed_datakeys(self) -> Mapping[str, DataKey]:
+    def __on_suppressed_datakeys(self) -> Mapping[str, DataKey | None]:
         """The datakeys of the serving providers, which replace registered signals."""
         if self._ctx is NOT_PREPARED:
             return {}
@@ -1003,7 +1253,7 @@ class StandardDetector(
         return self._prepared_ctx("describe").datakeys
 
     async def __on_read(self) -> dict[str, Reading]:
-        """Check `read()` follows a `trigger()`; the data logics add nothing.
+        """What the data logics contribute to `read()`: pageable data only.
 
         Streamable providers produce their data through `collect_asset_docs`.
         """
@@ -1012,13 +1262,43 @@ class StandardDetector(
                 f"{self.name}: read not allowed from {self._state.state.name}, "
                 "allowed from: TRIGGERED"
             )
-        return {}
+        return await self.logic.get_readings(self._prepared_ctx("read"))
 
     def __on_hints(self) -> Iterator[Hints]:
         """The data logics' hinted fields, alongside the children's."""
         ctx = None if self._ctx is NOT_PREPARED else self._ctx
         if fields := self.logic.get_hinted_fields(self.name, ctx):
             yield {"fields": fields}
+
+    def prepare(self, value: TriggerInfo) -> WatchableAsyncStatus[Any]:
+        """Set up the scan as `StandardFlyable.prepare`, then bind the collect verb.
+
+        The collect verb matching what the serving providers produce is bound as
+        a real instance attribute, so the bundler's isinstance checks
+        (`WritesStreamAssets` vs `EventPageCollectable`) see exactly one of them.
+        """
+        # TODO: delete this override once the run bundler picks the collect verb
+        # from what a device produced (bluesky/bluesky#2111). See ADR 0028.
+        status = super().prepare(value)
+        # Added first, so it runs before whoever waits on the status
+        status.add_callback(self._bind_collect_verb)
+        return status
+
+    def _bind_collect_verb(self, status: Status) -> None:
+        if not status.success:
+            return
+        # Those checks resolve with inspect.getattr_static on Python 3.12+, which
+        # does not call __getattr__, so a dynamic hook would be invisible; both
+        # names are reserved by Device, hence object.__setattr__.
+        streamable, pageable = self.logic.produces(self._prepared_ctx("prepare"))
+        for verb, method, wanted in (
+            ("collect_asset_docs", self._collect_asset_docs, streamable),
+            ("collect_pages", self._collect_pages, pageable),
+        ):
+            if wanted:
+                object.__setattr__(self, verb, method)
+            elif verb in self.__dict__:
+                object.__delattr__(self, verb)
 
     @WatchableAsyncStatus.wrap
     async def trigger(self) -> AsyncGenerator[WatcherUpdate[int], None]:
@@ -1041,13 +1321,23 @@ class StandardDetector(
     async def describe_collect(self) -> dict[str, DataKey]:
         return self._prepared_ctx("describe_collect").datakeys
 
-    async def collect_asset_docs(
+    async def _collect_asset_docs(
         self, index: int | None = None
     ) -> AsyncIterator[StreamAsset]:
+        # Bound as collect_asset_docs when there is a streamable provider
         async for doc in self.logic.asset_docs(
             self._prepared_ctx("collect_asset_docs"), index
         ):
             yield doc
+
+    async def _collect_pages(
+        self, index: int | None = None
+    ) -> AsyncIterator[PartialEventPage]:
+        # Bound as collect_pages when there is a pageable provider
+        async for page in self.logic.event_pages(
+            self._prepared_ctx("collect_pages"), index
+        ):
+            yield page
 
     async def get_index(self) -> int:
         return await self.logic.get_written_index(self._prepared_ctx("get_index"))

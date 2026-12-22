@@ -22,7 +22,7 @@ from .adcore import (
     ADAcquireLogic,
     ADBaseDataType,
     ADBaseIO,
-    ADWriterFactory,
+    ADDataFactory,
     AreaDetector,
     NDPluginBaseIO,
     NDProcessIO,
@@ -123,9 +123,9 @@ class MerlinDetector(AreaDetector[MerlinDriverIO]):
     :param writer_factories: Factories for file writer plugins and their data logics
     :param driver_suffix: Suffix for the driver PV, defaults to "cam1:"
     :param plugins:
-        Additional areaDetector plugins to include. The `NDProcessIO` called
-        "proc", or failing that the first one, is used to filter exposures into
-        collections.
+        areaDetector plugins to add, each registered as a readable. The
+        `NDProcessIO` called "proc", or failing that the first one, is used to
+        filter exposures into collections.
     :param config_sigs: Additional signals to include in configuration
     :param name: Name for the detector device
     """
@@ -133,7 +133,7 @@ class MerlinDetector(AreaDetector[MerlinDriverIO]):
     def __init__(
         self,
         prefix: str,
-        *writer_factories: ADWriterFactory,
+        *writer_factories: ADDataFactory,
         driver_suffix="cam1:",
         plugins: dict[str, NDPluginBaseIO] | None = None,
         config_sigs: Sequence[SignalR] = (),

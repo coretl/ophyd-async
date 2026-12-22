@@ -80,7 +80,7 @@ Now you need to make an [](#adcore.AreaDetector) subclass that uses your IO and 
 
 The constructor parameters should include:
 - `prefix`: The PV prefix for the driver and plugins
-- `*writer_factories`: Zero or more [](#adcore.ADWriterFactory) instances (e.g. `ADWriterFactory.hdf(path_provider)`); omit entirely to skip file writing
+- `*writer_factories`: Zero or more [](#adcore.ADDataFactory) instances (e.g. `ADDataFactory.hdf(path_provider)`); omit entirely to skip file writing
 - `driver_suffix`: A PV suffix for the driver, defaulting to `"cam1:"`
 - `plugins`: An optional mapping of {`name`: [](#adcore.NDPluginBaseIO)} for additional plugins. Use [](#adcore.find_proc_plugin) to get the process plugin among them to give to your trigger logic: the [](#adcore.NDProcessIO) called `"proc"`, or failing that the first one, with a warning
 - `config_sigs`: Additional signals to report in configuration (beyond the standard acquire_time and acquire_period)
@@ -98,7 +98,8 @@ The `AreaDetector` baseclass will:
 - Build a [](#DetectorLogic) from your trigger and acquire logic and return it from `logic`
 - Create and register a data logic for file writing for each factory in `writer_factories`
 - Add configuration signals (driver.acquire_time, driver.acquire_period, and any you specify)
-- Store any plugins as attributes on the detector
+- Store any plugins as attributes on the detector, and register each as a readable, so the signals it declares appear in `read()`, `read_configuration()` and `hints` (opt one out with `det.set_readable_format(plugin, None)`). This covers the `plugins`, those you pass and those the detector creates (the process plugin, the circular buffer of `ContAcqDetector`), and the plugin each writer factory creates
+- Pass every one of those plugins to the `build` of each factory, so the HDF writer can parse their NDAttributes
 
 ## Declare the public interface
 
@@ -117,21 +118,53 @@ For example, for ADAravis:
 
 ## Add multiple data streams (optional)
 
-The composition-based architecture makes it possible to give a detector several data outputs. Every [](#adcore.ADWriterFactory) factory takes `always_enable`: `False` (the default) follows the plugin's `EnableCallbacks` PV, so a data output whose plugin is off sits out and another can serve the scan, and `True` switches the plugin on at the start of a scan.
+The composition-based architecture makes it possible to give a detector several data outputs. The file writer factories ([](#adcore.ADDataFactory.hdf), `jpeg` and `tiff`) take `always_enable`: `False` (the default) follows the plugin's `EnableCallbacks` PV, so a writer whose plugin is off sits out and another output can serve the scan, and `True` switches the plugin on at `stage()`. A stats time series has no `always_enable`: its plugin's switches decide, as below. A writer with `always_enable=True` is switched on once, at `stage()`; the factory does not write `EnableCallbacks` again at `prepare()`.
 
 ### Reading stats plugins alongside file writing
-A plugin scalar needs no data logic: a detector is a [](#StandardReadable), so register
-the signal and it appears in `read()` alongside whatever the file writer produces.
+A plugin in `plugins` is registered as a readable, so a detector with a stats plugin needs no
+data logic to read it: the plugin declares which of its signals are read and hinted, and they
+appear in `read()` alongside whatever the file writer produces.
 
 ```python
 from ophyd_async.core import StandardReadableFormat as Format
 
 stats = adcore.NDStatsIO("PREFIX:STATS:")
 det = adaravis.AravisDetector(
-    prefix, adcore.ADWriterFactory.hdf(path_provider), plugins={"stats": stats}
+    prefix, adcore.ADDataFactory.hdf(path_provider), plugins={"stats": stats}
 )
-# Add stats total as a hinted signal in events
-det.set_readable_format(det.stats.total, Format.HINTED_UNCACHED_SIGNAL)
+# Read a statistic the plugin does not read by default
+det.set_readable_format(stats.sigma, Format.UNCACHED_SIGNAL)
+```
+
+Each statistic of an [](#adcore.NDStatsIO) has one name, that of its scalar signal (`det-stats-total` here), however it is published:
+
+- as the scalar, read once per event, when nothing else serves it
+- as a stats time series ([](#adcore.ADDataFactory.time_series)), for a detector that writes no file
+- as an NDAttribute in the HDF file, for each plugin listed in the `ndattribute_sources` of [](#adcore.ADDataFactory.hdf)
+
+The time series and the HDF writer take the plugin by reference, so make it first and put it in `plugins`, else constructing the detector raises `ValueError` naming it. Every plugin listed in `ndattribute_sources` must sit upstream of the HDF writer in the areaDetector plugin chain, or the writer never sees its attributes. Only the factories of file writers make a plugin of their own.
+
+```python
+stats = adcore.NDStatsIO("PREFIX:STATS:")
+det = adaravis.AravisDetector(
+    prefix,
+    adcore.ADDataFactory.hdf(path_provider, ndattribute_sources=[stats]),
+    adcore.ADDataFactory.time_series(stats),
+    plugins={"stats": stats},
+)
+```
+
+The highest of these that serves a scan replaces the others, and the plugin's hints stay. Which statistics are used is set on the plugin, not in Python: a statistic is used if the plugin's `EnableCallbacks` and its group's compute switch (`compute_statistics` or `compute_centroid`) are on at `stage()`, and it has a read format on the plugin. A scalar whose statistic is off is left out of `read()`, `describe()` and `hints`.
+
+Each plugin reads its switches at `stage()` and hides the read signals they have off until `unstage()`. A switch changed during the stage is not noticed until the next `stage()`, so set the switches before staging, for example in a settings file. The `nd_array_port` of a plugin and the chain of plugins that feeds it are not checked: how they are wired at `stage()` is up to you, except that `stage()` raises unless the circular buffer of a continuously acquiring detector reads directly from the driver. The circular buffer of a continuously acquiring detector is switched on by its acquire logic at `stage()`. The process plugin of a detector is held by its trigger logic, and `prepare_filter` switches it on to combine more than one exposure into each collection. For a single exposure `prepare_filter` only turns the filter off, so if later plugins take their arrays from the process plugin, switch it on yourself. An [](#adcore.NDROIStatIO) works the same way, with the `use` and `Name` of each channel deciding what is published: its channels are readable children of the plugin, named `<plugin name>-<Name PV>` at `stage()`, so a channel called Blue has the total `det-roistat-Blue-total`. A `Name` changed after that takes effect at the next `stage()`. Its time series ([](#adcore.ADDataFactory.time_series)) works like the stats time series, publishing each used channel's statistics under the same names.
+
+```python
+roistat = adcore.NDROIStatIO("PREFIX:ROISTAT:", num_channels=3)
+det = adaravis.AravisDetector(
+    prefix,
+    adcore.ADDataFactory.time_series(roistat),
+    plugins={"roistat": roistat},
+)
 ```
 
 ### Multiple HDF writers for different ROIs
@@ -140,7 +173,7 @@ roi1 = adcore.NDROIIO("PREFIX:ROI1:")
 roi2 = adcore.NDROIIO("PREFIX:ROI2:")
 det = adaravis.AravisDetector(
     "PREFIX:",
-    adcore.ADWriterFactory.hdf(
+    adcore.ADDataFactory.hdf(
         path_provider,
         writer_suffix="HDF1:",
         writer_name="hdf1",
@@ -151,7 +184,7 @@ det = adaravis.AravisDetector(
             color_mode_signal=driver.color_mode,
         ),
     ),
-    adcore.ADWriterFactory.hdf(
+    adcore.ADDataFactory.hdf(
         path_provider,
         writer_suffix="HDF2:",
         writer_name="hdf2",
@@ -188,7 +221,7 @@ cb_plugin = adcore.NDCircularBuffIO("PREFIX:CB1:")
 det = adcore.AreaDetector(
     driver,
     "PREFIX:",
-    adcore.ADWriterFactory.hdf(path_provider),
+    adcore.ADDataFactory.hdf(path_provider),
     acquire_logic=adcore.ADContAcqAcquireLogic(driver, cb_plugin, num_frames_to_skip=1),
     trigger_logic=adcore.ADContAcqTriggerLogic(driver, cb_plugin, None),
     plugins={"cb1": cb_plugin},
@@ -269,7 +302,7 @@ You have now made a detector, and can import and create it like this:
 ```python
 from ophyd_async.epics import adaravis, adcore
 
-det = adaravis.AravisDetector("PREFIX:", adcore.ADWriterFactory.hdf(path_provider))
+det = adaravis.AravisDetector("PREFIX:", adcore.ADDataFactory.hdf(path_provider))
 ```
 
 The detector will now support:
