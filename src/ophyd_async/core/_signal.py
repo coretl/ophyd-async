@@ -4,7 +4,7 @@ import asyncio
 import functools
 import time
 import warnings
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import aclosing
 from typing import Any, Generic, TypeVar, cast
 
@@ -835,16 +835,14 @@ def walk_devices(
 
 def _walk_devices(
     device: Device, match: type[DeviceT], recurse_on_match: bool, path_prefix: str
-) -> dict[str, DeviceT]:
-    devices: dict[str, DeviceT] = {}
+) -> Iterator[tuple[str, DeviceT]]:
     for attr_name, attr in device.children():
         dot_path = f"{path_prefix}{attr_name}"
         matches = isinstance(attr, match)
         if matches:
-            devices[dot_path] = attr
+            yield dot_path, attr
         if recurse_on_match or not matches:
-            devices.update(_walk_devices(attr, match, recurse_on_match, dot_path + "."))
-    return devices
+            yield from _walk_devices(attr, match, recurse_on_match, dot_path + ".")
 
 
 def walk_signal_sources(device: Device) -> dict[str, str]:
