@@ -43,6 +43,16 @@ def detector(RE, tmp_path):
             ],
         ),
         (
+            DetectorTrigger.EXTERNAL_START,
+            [
+                call.detector.trigger_mode.put(EigerTriggerMode.EDGE),
+                call.detector.nimages.put(10),
+                call.detector.ntrigger.put(1),
+                call.detector.count_time.put(0.1),
+                call.detector.frame_time.put(0.1 + 10e-6),
+            ],
+        ),
+        (
             DetectorTrigger.EXTERNAL_EDGE,
             [
                 call.detector.trigger_mode.put(EigerTriggerMode.EDGE),
@@ -99,6 +109,7 @@ async def test_deadtime_correct(detector: EigerDetector):
     supported_triggers, deadtime = await detector.get_trigger_deadtime()
     assert supported_triggers == {
         DetectorTrigger.INTERNAL,
+        DetectorTrigger.EXTERNAL_START,
         DetectorTrigger.EXTERNAL_EDGE,
         DetectorTrigger.EXTERNAL_LEVEL,
     }

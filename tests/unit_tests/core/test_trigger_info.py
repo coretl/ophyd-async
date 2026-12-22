@@ -46,7 +46,8 @@ from ophyd_async.core import DetectorTrigger, TriggerInfo
                 "deadtime": 2,
                 "livetime": 1,
             },
-            "Input should be 'INTERNAL', 'EXTERNAL_EDGE' or 'EXTERNAL_LEVEL' "
+            "Input should be 'INTERNAL', 'EXTERNAL_START', 'EXTERNAL_EDGE' or "
+            "'EXTERNAL_LEVEL' "
             "[type=enum, input_value='not_in_enum', input_type=str]",
         ),
         (
