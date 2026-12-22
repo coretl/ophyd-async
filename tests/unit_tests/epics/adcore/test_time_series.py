@@ -22,14 +22,13 @@ from ophyd_async.core import (
     callback_on_mock_put,
     get_mock_put,
     init_devices,
-    non_zero,
     set_mock_put_proceeds,
     set_mock_value,
 )
 from ophyd_async.core import StandardReadableFormat as Format
 from ophyd_async.epics import adcore
 from ophyd_async.epics.adcore import (
-    NDStatsTSAcquireMode,
+    NDTimeSeriesAcquireMode,
     TimeSeriesDataLogic,
 )
 from ophyd_async.epics.core import EpicsOptions
@@ -62,19 +61,22 @@ PUBLISHED = [
 
 
 async def test_start_sizes_and_arms_the_buffer(stats: adcore.NDStatsIO):
-    set_mock_value(stats.ts_plugin.enable_callbacks, EnableDisable.DISABLE)
+    set_mock_value(stats.ts.enable_callbacks, EnableDisable.DISABLE)
     # Left wrapping by the user, so it would never fill and stop
-    set_mock_value(stats.ts_acquire_mode, NDStatsTSAcquireMode.CIRCULAR_BUFFER)
+    set_mock_value(stats.ts.ts_acquire_mode, NDTimeSeriesAcquireMode.CIRCULAR_BUFFER)
     logic = TimeSeriesDataLogic(stats)
     provider = await logic.start_provider("det-stats", [], 5, 5, 0.1, 0)
     assert isinstance(provider, EventPageDataProvider)
-    assert await stats.ts_num_points.get_value() == 5
-    assert await stats.ts_acquire_mode.get_value() == NDStatsTSAcquireMode.FIXED_LENGTH
+    assert await stats.ts.ts_num_points.get_value() == 5
+    assert (
+        await stats.ts.ts_acquire_mode.get_value()
+        == NDTimeSeriesAcquireMode.FIXED_LENGTH
+    )
     # ts_acquire=1 arms and clears the buffer
-    assert await stats.ts_acquire.get_value() is True
+    assert await stats.ts.ts_acquire.get_value() is True
     # The embedded time series plugin is the logic's own, and takes no points
     # while it is disabled
-    assert await stats.ts_plugin.enable_callbacks.get_value() == EnableDisable.ENABLE
+    assert await stats.ts.enable_callbacks.get_value() == EnableDisable.ENABLE
     # Each series is named after its scalar
     datakeys = await provider.make_datakeys()
     assert list(datakeys) == PUBLISHED
@@ -122,48 +124,48 @@ async def test_start_leaves_the_progress_counter_at_zero(
     NDPluginTimeSeries::writeInt32 -> acquireReset), but its monitor may arrive
     after the put's readback.
     """
-    set_mock_value(stats.ts_current_point, 5)
+    set_mock_value(stats.ts.ts_current_point, 5)
     loop = asyncio.get_running_loop()
 
     def reset(value: bool):
         if value and reset_late:
-            loop.call_later(0.01, set_mock_value, stats.ts_current_point, 0)
+            loop.call_later(0.01, set_mock_value, stats.ts.ts_current_point, 0)
         elif value:
-            set_mock_value(stats.ts_current_point, 0)
+            set_mock_value(stats.ts.ts_current_point, 0)
 
-    callback_on_mock_put(stats.ts_acquire, reset)
+    callback_on_mock_put(stats.ts.ts_acquire, reset)
     logic = TimeSeriesDataLogic(stats)
 
     assert await logic.start_provider("det", [], 5, 1, 0.1, 0) is not None
 
-    assert await stats.ts_current_point.get_value() == 0
+    assert await stats.ts.ts_current_point.get_value() == 0
 
 
-def test_ts_acquire_is_declared_as_a_busy_record():
-    """TSAcquire completes its put only when the buffer is full, so only a put
-    of 1 may wait for completion, as for the other areaDetector busy records."""
+def test_ts_acquire_does_not_wait_for_put_completion():
+    """TSAcquire completes its put only when the buffer is full, which never
+    happens in circular buffer mode, so no put may wait for completion."""
     (options,) = [
         meta
-        for meta in get_type_hints(adcore.NDStatsIO, include_extras=True)[
+        for meta in get_type_hints(adcore.NDTimeSeriesIO, include_extras=True)[
             "ts_acquire"
         ].__metadata__
         if isinstance(meta, EpicsOptions)
     ]
-    assert options.wait is non_zero
+    assert options.wait is False
 
 
 async def test_start_does_not_wait_for_the_buffer_to_fill(stats: adcore.NDStatsIO):
     logic = TimeSeriesDataLogic(stats)
     # The put of 1 to TSAcquire does not complete until the buffer is full
-    set_mock_put_proceeds(stats.ts_acquire, False)
+    set_mock_put_proceeds(stats.ts.ts_acquire, False)
 
     await asyncio.wait_for(logic.start_provider("det", [], 5, 1, 0.1, 0), timeout=1)
 
-    assert await stats.ts_acquire.get_value() is True
-    set_mock_put_proceeds(stats.ts_acquire, True)
+    assert await stats.ts.ts_acquire.get_value() is True
+    set_mock_put_proceeds(stats.ts.ts_acquire, True)
     await logic.ensure_stopped()
-    assert_has_calls(stats.ts_acquire, [call.put(True), call.put(False)])
-    assert await stats.ts_acquire.get_value() is False
+    assert_has_calls(stats.ts.ts_acquire, [call.put(True), call.put(False)])
+    assert await stats.ts.ts_acquire.get_value() is False
 
 
 @pytest.mark.parametrize(
@@ -200,7 +202,7 @@ async def test_publishes_what_the_switches_leave_on(
     if expected_datakeys is None:
         assert made is None
         # Sitting out arms nothing
-        assert await stats.ts_acquire.get_value() is False
+        assert await stats.ts.ts_acquire.get_value() is False
     else:
         assert made is not None
         assert list(await made.make_datakeys()) == expected_datakeys
@@ -237,7 +239,7 @@ async def test_publishes_only_the_arrays_not_already_made(
     if expected_datakeys is None:
         assert made is None
         # Sitting out arms nothing
-        assert await stats.ts_acquire.get_value() is False
+        assert await stats.ts.ts_acquire.get_value() is False
     else:
         assert made is not None
         assert list(await made.make_datakeys()) == expected_datakeys
@@ -245,9 +247,9 @@ async def test_publishes_only_the_arrays_not_already_made(
 
 async def test_ensure_stopped_stops_the_time_series(stats: adcore.NDStatsIO):
     logic = TimeSeriesDataLogic(stats)
-    set_mock_value(stats.ts_acquire, True)
+    set_mock_value(stats.ts.ts_acquire, True)
     await logic.ensure_stopped()
-    assert await stats.ts_acquire.get_value() is False
+    assert await stats.ts.ts_acquire.get_value() is False
 
 
 async def test_ensure_stopped_waits_for_the_roi_stat_time_series_to_stop():
@@ -288,7 +290,7 @@ class _FillStatsAcquireLogic(DetectorAcquireLogic):
             assert param.ts_signal is not None
             set_mock_value(param.ts_signal, self.values)
         set_mock_value(self.stats.ts_timestamp, self.times)
-        set_mock_value(self.stats.ts_current_point, len(self.values))
+        set_mock_value(self.stats.ts.ts_current_point, len(self.values))
         yield
 
     async def ensure_stopped(self): ...

@@ -132,7 +132,7 @@ def adsimstat(RE: RunEngine) -> AreaDetector:
     so it is in the detector's tree. It writes no file: the NDPluginStats time
     series is a fixed-length buffer read back as event pages, so this exercises
     the bounded data-logic tier against a real IOC (the
-    `ADDataFactory.time_series` factory and NDStatsIO's `TS:*` signals).
+    `ADDataFactory.time_series` factory and NDStatsIO's `ts` plugin).
     """
     stats = adcore.NDStatsIO("BL01T-DI-CAM-01:STAT:")
     with init_devices():

@@ -93,10 +93,11 @@ afresh.
 ### A logic writes only the switches of the plugins it owns
 
 A logic owns the circular buffer its acquire logic is given, the process plugin its
-trigger logic is given, its own writer, and the `TS:` time series plugin inside a stats
-plugin. It may switch on only these. It only reads the switches of every other plugin,
-to decide what to publish. No logic writes the `EnableCallbacks`, `ComputeStatistics`
-or ROI channel `Use` of a stats or ROI stat plugin.
+trigger logic is given, its own writer, and the time series plugin inside a stats
+plugin (`NDStatsIO.ts`, an `NDTimeSeriesIO`). It may switch on only these. It only reads
+the switches of every other plugin, to decide what to publish. No logic writes the
+`EnableCallbacks`, `ComputeStatistics` or ROI channel `Use` of a stats or ROI stat
+plugin.
 
 - `AreaDetector`'s `plugins` holds all the detector's plugins by attribute name,
   including the circular buffer and the process plugin. A detector without a plugin leaves
