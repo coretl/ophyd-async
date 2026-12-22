@@ -94,11 +94,6 @@ async def _trigger_with_preserved_state(
     return events_per_collection
 
 
-@pytest.fixture(autouse=True)
-def preserve_detector_state(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
-
-
 @pytest.mark.parametrize("detector_cls", _DETECTOR_CLASSES)
 @pytest.mark.parametrize("num_images, expected_collections", [(5, 5), (0, 1)])
 async def test_trigger_uses_num_images_without_process_plugin(

@@ -652,11 +652,8 @@ async def test_trigger_after_multi_event_prepare_raises():
         await det.trigger()
 
 
-async def test_preserve_detector_state_requires_default_trigger_info(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """Test PRESERVE_DETECTOR_STATE=YES errors without default_trigger_info."""
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
+async def test_preserve_detector_state_requires_default_trigger_info():
+    """Test preserving detector state errors without default_trigger_info."""
     det = DetectorLogic(trigger=AllTriggerTypesLogic()).with_device("mydet")
     # AllTriggerTypesLogic intentionally does not implement default_trigger_info
     await det.stage()
@@ -669,13 +666,10 @@ async def test_preserve_detector_state_requires_default_trigger_info(
         await det.trigger()
 
 
-async def test_preserve_detector_state_no_trigger_logic_falls_back(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """When OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES but there is no trigger logic,
+async def test_preserve_detector_state_no_trigger_logic_falls_back():
+    """When detector state is preserved but there is no trigger logic,
     trigger() silently falls back to a bare TriggerInfo() rather than raising.
     A detector with no trigger logic has no hardware state to preserve."""
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     det = DetectorLogic().with_device("nodet")
     await det.stage()
     # Should not raise: no trigger logic means nothing to preserve
@@ -685,10 +679,9 @@ async def test_preserve_detector_state_no_trigger_logic_falls_back(
 
 
 async def test_preserve_detector_state_multi_collection_watcher_and_assets(
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path,
 ):
-    """When OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES and default_trigger_info returns
+    """When default_trigger_info returns
     collections_per_event > 1, trigger() should wait for that many raw collections
     and collect_asset_docs() should emit one datum for the Bluesky event."""
 
@@ -699,7 +692,6 @@ async def test_preserve_detector_state_multi_collection_watcher_and_assets(
         async def default_trigger_info(self) -> TriggerInfo:
             return TriggerInfo(collections_per_event=5)
 
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     dl = StreamableOnlyDataLogic(tmp_path)
     det = DetectorLogic(trigger=MultiCollectionTriggerLogic(), data=[dl]).with_device(
         "multidet"
@@ -764,11 +756,8 @@ class _LongExposureTriggerLogic(JustInternalTriggerLogic):
         return TriggerInfo(livetime=30.0)
 
 
-async def test_trigger_times_out_on_collection_timeout(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-):
+async def test_trigger_times_out_on_collection_timeout(tmp_path):
     # An explicit timeout wins over a long exposure read back from the hardware
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     det = DetectorLogic(
         trigger=_LongExposureTriggerLogic(),
         data=[StreamableOnlyDataLogic(tmp_path)],
@@ -782,7 +771,6 @@ async def test_trigger_times_out_on_collection_timeout(
 async def test_collection_timeout_allows_for_hardware_livetime(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ):
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     # Shrink the default so a timeout ignoring the hardware would expire here
     monkeypatch.setattr("ophyd_async.core._detector.DEFAULT_TIMEOUT", 0.05)
     dl = StreamableOnlyDataLogic(tmp_path)
@@ -1191,14 +1179,13 @@ async def test_bounded_fly_scan_accumulates_across_kickoffs():
     ],
 )
 async def test_prepare_resolves_zero_livetime_for_bounded_period(
-    requested_livetime, default, expected_period, monkeypatch: pytest.MonkeyPatch
+    requested_livetime, default, expected_period
 ):
     """A livetime of 0 is filled in from the trigger logic before sizing a buffer.
 
     Only when hardware state is preserved: test_u12 in test_detector_use_cases
-    covers the variable being unset.
+    covers the variable being NO.
     """
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
 
     class PeriodTriggerLogic(DetectorTriggerLogic):
         async def prepare_internal(self, num: int, livetime: float, deadtime: float):

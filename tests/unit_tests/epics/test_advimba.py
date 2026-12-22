@@ -162,11 +162,9 @@ async def test_prepare_internal(
 @pytest.mark.parametrize("num_images,expected_first_dim", [(4, 4), (0, 1)])
 async def test_trigger_uses_num_images(
     test_advimba: advimba.VimbaDetector,
-    monkeypatch: pytest.MonkeyPatch,
     num_images: int,
     expected_first_dim: int,
 ):
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     detector = test_advimba
     writer = detector.get_plugin("hdf", adcore.NDFileHDF5IO)
     set_mock_value(detector.driver.num_images, num_images)

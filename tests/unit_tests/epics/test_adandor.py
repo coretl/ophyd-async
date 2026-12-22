@@ -72,11 +72,9 @@ async def test_prepare_external_edge(
 @pytest.mark.parametrize("num_images,expected_first_dim", [(3, 3), (0, 1)])
 async def test_trigger_uses_num_images(
     test_adandor: adandor.AndorDetector,
-    monkeypatch: pytest.MonkeyPatch,
     num_images: int,
     expected_first_dim: int,
 ):
-    monkeypatch.setenv("OPHYD_ASYNC_PRESERVE_DETECTOR_STATE", "YES")
     detector = test_adandor
     writer = detector.get_plugin("hdf", adcore.NDFileHDF5IO)
     set_mock_value(detector.driver.num_images, num_images)
