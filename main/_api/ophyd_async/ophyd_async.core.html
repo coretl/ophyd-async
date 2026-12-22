@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>ophyd_async.core &#8212; ophyd-async 0.1.dev1086+gcbf263bf1 documentation</title>
+    <title>ophyd_async.core &#8212; ophyd-async 0.1.dev1089+g54609a480 documentation</title>
   
   
   
@@ -41,7 +41,7 @@
   <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8" />
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8" />
 
-    <script src="../../_static/documentation_options.js?v=044a5395"></script>
+    <script src="../../_static/documentation_options.js?v=72972132"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -136,8 +136,8 @@
       
     
     
-    <img src="../../_static/ophyd-async-logo.svg" class="logo__image only-light" alt="ophyd-async 0.1.dev1086+gcbf263bf1 documentation - Home"/>
-    <img src="../../_static/ophyd-async-logo.svg" class="logo__image only-dark pst-js-only" alt="ophyd-async 0.1.dev1086+gcbf263bf1 documentation - Home"/>
+    <img src="../../_static/ophyd-async-logo.svg" class="logo__image only-light" alt="ophyd-async 0.1.dev1089+g54609a480 documentation - Home"/>
+    <img src="../../_static/ophyd-async-logo.svg" class="logo__image only-dark pst-js-only" alt="ophyd-async 0.1.dev1089+g54609a480 documentation - Home"/>
   
   
 </a></div>
@@ -899,14 +899,14 @@ inheritance.</p></td>
 <tr class="row-odd"><td><p><a class="reference internal" href="#ophyd_async.core.walk_rw_signals" title="ophyd_async.core._signal.walk_rw_signals"><code class="xref py py-obj docutils literal notranslate"><span class="pre">walk_rw_signals</span></code></a></p></td>
 <td><p>Retrieve all SignalRWs from a device.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#ophyd_async.core.walk_config_signals" title="ophyd_async.core._readable.walk_config_signals"><code class="xref py py-obj docutils literal notranslate"><span class="pre">walk_config_signals</span></code></a></p></td>
-<td><p>Find the SignalRWs that a <code class="docutils literal notranslate"><span class="pre">StandardReadable</span></code> in a Device tree marks as config.</p></td>
-</tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#ophyd_async.core.walk_devices" title="ophyd_async.core._signal.walk_devices"><code class="xref py py-obj docutils literal notranslate"><span class="pre">walk_devices</span></code></a></p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#ophyd_async.core.walk_devices" title="ophyd_async.core._signal.walk_devices"><code class="xref py py-obj docutils literal notranslate"><span class="pre">walk_devices</span></code></a></p></td>
 <td><p>Recursively retrieve the Devices below a device that are instances of <code class="docutils literal notranslate"><span class="pre">match</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#ophyd_async.core.walk_signal_sources" title="ophyd_async.core._signal.walk_signal_sources"><code class="xref py py-obj docutils literal notranslate"><span class="pre">walk_signal_sources</span></code></a></p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#ophyd_async.core.walk_signal_sources" title="ophyd_async.core._signal.walk_signal_sources"><code class="xref py py-obj docutils literal notranslate"><span class="pre">walk_signal_sources</span></code></a></p></td>
 <td><p>Recursively gather the <code class="docutils literal notranslate"><span class="pre">source</span></code> field from every Signal in a device tree.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#ophyd_async.core.walk_readable_formats" title="ophyd_async.core._readable.walk_readable_formats"><code class="xref py py-obj docutils literal notranslate"><span class="pre">walk_readable_formats</span></code></a></p></td>
+<td><p>Retrieve the readable children below a device whose format is in <code class="docutils literal notranslate"><span class="pre">match</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#ophyd_async.core.config_ophyd_async_logging" title="ophyd_async.core._log.config_ophyd_async_logging"><code class="xref py py-obj docutils literal notranslate"><span class="pre">config_ophyd_async_logging</span></code></a></p></td>
 <td><p>Set a new handler on the <code class="docutils literal notranslate"><span class="pre">logging.getLogger('ophyd_async')</span></code> logger.</p></td>
@@ -1001,6 +1001,12 @@ inheritance.</p></td>
 <td></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference internal" href="#ophyd_async.core.ReadableFormats" title="ophyd_async.core._readable.ReadableFormats"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ReadableFormats</span></code></a></p></td>
+<td></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#ophyd_async.core.ReadFormat" title="ophyd_async.core._readable.ReadFormat"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ReadFormat</span></code></a></p></td>
+<td></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#ophyd_async.core.SignalFormat" title="ophyd_async.core._readable.SignalFormat"><code class="xref py py-obj docutils literal notranslate"><span class="pre">SignalFormat</span></code></a></p></td>
 <td></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#ophyd_async.core.KICKED_OFF" title="ophyd_async.core._flyable.KICKED_OFF"><code class="xref py py-obj docutils literal notranslate"><span class="pre">KICKED_OFF</span></code></a></p></td>
@@ -2682,7 +2688,7 @@ to the mock device so it behaves more like the real device.</p>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="ophyd_async.core.MockSignalBackend.set_units">
-<span class="sig-name descname"><span class="pre">set_units</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">units</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ophyd_async/core/_mock_signal_backend.html#MockSignalBackend.set_units"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.core.MockSignalBackend.set_units" title="Link to this definition">#</a></dt>
+<span class="sig-name descname"><span class="pre">set_units</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">units</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ophyd_async/core/_mock_signal_backend.html#MockSignalBackend.set_units"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.core.MockSignalBackend.set_units" title="Link to this definition">#</a></dt>
 <dd></dd></dl>
 
 <dl class="py method">
@@ -2995,8 +3001,16 @@ drop it.</p></li>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="ophyd_async.core.set_mock_units">
-<span class="sig-prename descclassname"><span class="pre">ophyd_async.core.</span></span><span class="sig-name descname"><span class="pre">set_mock_units</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">signal</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#ophyd_async.core.Signal" title="ophyd_async.core._signal.Signal"><span class="pre">Signal</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">units</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ophyd_async/core/_mock_signal_utils.html#set_mock_units"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.core.set_mock_units" title="Link to this definition">#</a></dt>
+<span class="sig-prename descclassname"><span class="pre">ophyd_async.core.</span></span><span class="sig-name descname"><span class="pre">set_mock_units</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">signal</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#ophyd_async.core.Signal" title="ophyd_async.core._signal.Signal"><span class="pre">Signal</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">units</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ophyd_async/core/_mock_signal_utils.html#set_mock_units"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.core.set_mock_units" title="Link to this definition">#</a></dt>
 <dd><p>Set the units to be read back from a signal in mock mode.</p>
+<dl class="myst field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>signal</strong> – A signal connected in mock mode.</p></li>
+<li><p><strong>units</strong> – The units, or <code class="docutils literal notranslate"><span class="pre">None</span></code> for a signal with no units.</p></li>
+</ul>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py function">
@@ -3195,33 +3209,19 @@ signal itself.</p>
 </dd></dl>
 
 <dl class="py function">
-<dt class="sig sig-object py" id="ophyd_async.core.walk_config_signals">
-<span class="sig-prename descclassname"><span class="pre">ophyd_async.core.</span></span><span class="sig-name descname"><span class="pre">walk_config_signals</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">device</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#ophyd_async.core.Device" title="ophyd_async.core._device.Device"><span class="pre">Device</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><span class="pre">dict</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">,</span></span><span class="w"> </span><a class="reference internal" href="#ophyd_async.core.SignalRW" title="ophyd_async.core._signal.SignalRW"><span class="pre">SignalRW</span></a><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../../_modules/ophyd_async/core/_readable.html#walk_config_signals"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.core.walk_config_signals" title="Link to this definition">#</a></dt>
-<dd><p>Find the SignalRWs that a <code class="docutils literal notranslate"><span class="pre">StandardReadable</span></code> in a Device tree marks as config.</p>
-<p>Every <code class="docutils literal notranslate"><span class="pre">StandardReadable</span></code> in the tree, including <code class="docutils literal notranslate"><span class="pre">device</span></code>, is searched, whether
-or not it is registered as a readable of its parent. A signal outside the tree
-is left out, so the result is a subset of what <code class="docutils literal notranslate"><span class="pre">walk_devices(device,</span> <span class="pre">match=SignalRW)</span></code> finds.</p>
-<dl class="myst field-list simple">
-<dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>device</strong> – The Device to search.</p>
-</dd>
-<dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>The SignalRWs by their dotted attribute path from the Device.</p>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="py function">
 <dt class="sig sig-object py" id="ophyd_async.core.walk_devices">
-<span class="sig-prename descclassname"><span class="pre">ophyd_async.core.</span></span><span class="sig-name descname"><span class="pre">walk_devices</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">device</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#ophyd_async.core.Device" title="ophyd_async.core._device.Device"><span class="pre">Device</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">match</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#type" title="(in Python v3.15)"><span class="pre">type</span></a><span class="p"><span class="pre">[</span></span><span class="pre">DeviceT</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">Device</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">recurse_on_match</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><span class="pre">bool</span></a></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><span class="pre">dict</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">DeviceT</span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../../_modules/ophyd_async/core/_signal.html#walk_devices"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.core.walk_devices" title="Link to this definition">#</a></dt>
+<span class="sig-prename descclassname"><span class="pre">ophyd_async.core.</span></span><span class="sig-name descname"><span class="pre">walk_devices</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">device</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#ophyd_async.core.Device" title="ophyd_async.core._device.Device"><span class="pre">Device</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">match</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#type" title="(in Python v3.15)"><span class="pre">type</span></a><span class="p"><span class="pre">[</span></span><span class="pre">DeviceT</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">Device</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">recurse_on_match</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><span class="pre">bool</span></a></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">include_root</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><span class="pre">bool</span></a></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><span class="pre">dict</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">DeviceT</span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../../_modules/ophyd_async/core/_signal.html#walk_devices"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.core.walk_devices" title="Link to this definition">#</a></dt>
 <dd><p>Recursively retrieve the Devices below a device that are instances of <code class="docutils literal notranslate"><span class="pre">match</span></code>.</p>
 <dl class="myst field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>device</strong> – Root device to start from, which is not included.</p></li>
+<li><p><strong>device</strong> – Root device to start from, which is not included unless
+<code class="docutils literal notranslate"><span class="pre">include_root</span></code> is True.</p></li>
 <li><p><strong>match</strong> – Only Devices that are instances of this class are returned.</p></li>
 <li><p><strong>recurse_on_match</strong> – If False, do not look below a Device that is an instance of <code class="docutils literal notranslate"><span class="pre">match</span></code>, so only
 the nearest matches are returned.</p></li>
+<li><p><strong>include_root</strong> – If True, <code class="docutils literal notranslate"><span class="pre">device</span></code> itself is returned under the path <code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code> when it is an
+instance of <code class="docutils literal notranslate"><span class="pre">match</span></code>, and with <code class="docutils literal notranslate"><span class="pre">recurse_on_match=False</span></code> nothing below it is.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
@@ -3482,6 +3482,43 @@ put the signal name in <code class="docutils literal notranslate"><span class="p
 <dt class="sig sig-object py" id="ophyd_async.core.ReadableFormats">
 <span class="sig-prename descclassname"><span class="pre">ophyd_async.core.</span></span><span class="sig-name descname"><span class="pre">ReadableFormats</span></span><a class="headerlink" href="#ophyd_async.core.ReadableFormats" title="Link to this definition">#</a></dt>
 <dd><p>None</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="ophyd_async.core.ReadFormat">
+<span class="sig-prename descclassname"><span class="pre">ophyd_async.core.</span></span><span class="sig-name descname"><span class="pre">ReadFormat</span></span><a class="headerlink" href="#ophyd_async.core.ReadFormat" title="Link to this definition">#</a></dt>
+<dd><p>None</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="ophyd_async.core.SignalFormat">
+<span class="sig-prename descclassname"><span class="pre">ophyd_async.core.</span></span><span class="sig-name descname"><span class="pre">SignalFormat</span></span><a class="headerlink" href="#ophyd_async.core.SignalFormat" title="Link to this definition">#</a></dt>
+<dd><p>None</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ophyd_async.core.walk_readable_formats">
+<span class="sig-prename descclassname"><span class="pre">ophyd_async.core.</span></span><span class="sig-name descname"><span class="pre">walk_readable_formats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">device</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#ophyd_async.core.Device" title="ophyd_async.core._device.Device"><span class="pre">Device</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">match</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Collection" title="(in Python v3.15)"><span class="pre">Collection</span></a><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#ophyd_async.core.StandardReadableFormat" title="ophyd_async.core._readable.StandardReadableFormat"><span class="pre">StandardReadableFormat</span></a><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">tuple(StandardReadableFormat)</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">recurse_on_match</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><span class="pre">bool</span></a></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><span class="pre">dict</span></a><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#ophyd_async.core.Device" title="ophyd_async.core._device.Device"><span class="pre">Device</span></a><span class="p"><span class="pre">,</span></span><span class="w"> </span><a class="reference internal" href="#ophyd_async.core.StandardReadableFormat" title="ophyd_async.core._readable.StandardReadableFormat"><span class="pre">StandardReadableFormat</span></a><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><span class="pre">dict</span></a><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#ophyd_async.core.SignalR" title="ophyd_async.core._signal.SignalR"><span class="pre">SignalR</span></a><span class="p"><span class="pre">,</span></span><span class="w"> </span><a class="reference internal" href="#ophyd_async.core.StandardReadableFormat" title="ophyd_async.core._readable.StandardReadableFormat"><span class="pre">StandardReadableFormat</span></a><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../../_modules/ophyd_async/core/_readable.html#walk_readable_formats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.core.walk_readable_formats" title="Link to this definition">#</a></dt>
+<dd><p>Retrieve the readable children below a device whose format is in <code class="docutils literal notranslate"><span class="pre">match</span></code>.</p>
+<p>Walks the readable tree of what the verbs of each <code class="docutils literal notranslate"><span class="pre">StandardReadable</span></code> read,
+following <code class="docutils literal notranslate"><span class="pre">CHILD</span></code> entries, rather than the Device tree. It reads the registry
+rather than calling the verbs, so it does no I/O.</p>
+<p>If <code class="docutils literal notranslate"><span class="pre">device</span></code> is not a <code class="docutils literal notranslate"><span class="pre">StandardReadable</span></code>, the nearest <code class="docutils literal notranslate"><span class="pre">StandardReadable</span></code>s below
+it in the Device tree are walked instead, and likewise for a <code class="docutils literal notranslate"><span class="pre">CHILD</span></code> entry that
+is not one. Below a <code class="docutils literal notranslate"><span class="pre">StandardReadable</span></code> only registered children are walked.</p>
+<dl class="myst field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>device</strong> – Root device to start from, which is not included.</p></li>
+<li><p><strong>match</strong> – Only children with one of these formats are returned.</p></li>
+<li><p><strong>recurse_on_match</strong> – If False, do not look below a <code class="docutils literal notranslate"><span class="pre">CHILD</span></code> entry whose format is in <code class="docutils literal notranslate"><span class="pre">match</span></code>, so
+only the nearest matches are returned.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>A dictionary mapping each matching Device to its format, in walk order.</p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py class">
@@ -5715,7 +5752,6 @@ for the deprecated <a class="reference internal" href="#ophyd_async.core.SignalX
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.set_and_wait_for_value"><code class="docutils literal notranslate"><span class="pre">set_and_wait_for_value()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.set_and_wait_for_other_value"><code class="docutils literal notranslate"><span class="pre">set_and_wait_for_other_value()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.walk_rw_signals"><code class="docutils literal notranslate"><span class="pre">walk_rw_signals()</span></code></a></li>
-<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.walk_config_signals"><code class="docutils literal notranslate"><span class="pre">walk_config_signals()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.walk_devices"><code class="docutils literal notranslate"><span class="pre">walk_devices()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.walk_signal_sources"><code class="docutils literal notranslate"><span class="pre">walk_signal_sources()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.SignalDict"><code class="docutils literal notranslate"><span class="pre">SignalDict</span></code></a></li>
@@ -5742,6 +5778,9 @@ for the deprecated <a class="reference internal" href="#ophyd_async.core.SignalX
 </li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.ReadableEntry"><code class="docutils literal notranslate"><span class="pre">ReadableEntry</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.ReadableFormats"><code class="docutils literal notranslate"><span class="pre">ReadableFormats</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.ReadFormat"><code class="docutils literal notranslate"><span class="pre">ReadFormat</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.SignalFormat"><code class="docutils literal notranslate"><span class="pre">SignalFormat</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.walk_readable_formats"><code class="docutils literal notranslate"><span class="pre">walk_readable_formats()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.DetectorTrigger"><code class="docutils literal notranslate"><span class="pre">DetectorTrigger</span></code></a><ul class="nav section-nav flex-column">
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.DetectorTrigger.INTERNAL"><code class="docutils literal notranslate"><span class="pre">DetectorTrigger.INTERNAL</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#ophyd_async.core.DetectorTrigger.EXTERNAL_EDGE"><code class="docutils literal notranslate"><span class="pre">DetectorTrigger.EXTERNAL_EDGE</span></code></a></li>
