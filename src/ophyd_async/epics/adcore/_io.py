@@ -380,15 +380,15 @@ class NDROIIO(NDReadablePluginIO):
     min_y: A[SignalRW[int], PvSuffix.rbv("MinY"), Format.CONFIG_SIGNAL]
     size_x: A[SignalRW[int], PvSuffix.rbv("SizeX"), Format.CONFIG_SIGNAL]
     size_y: A[SignalRW[int], PvSuffix.rbv("SizeY"), Format.CONFIG_SIGNAL]
-    size_z: A[SignalRW[int], PvSuffix.rbv("SizeZ")]
+    size_z: A[SignalRW[int], PvSuffix.rbv("SizeZ"), Format.CONFIG_SIGNAL]
 
-    bin_x: A[SignalRW[int], PvSuffix.rbv("BinX")]
-    bin_y: A[SignalRW[int], PvSuffix.rbv("BinY")]
-    bin_z: A[SignalRW[int], PvSuffix.rbv("BinZ")]
+    bin_x: A[SignalRW[int], PvSuffix.rbv("BinX"), Format.CONFIG_SIGNAL]
+    bin_y: A[SignalRW[int], PvSuffix.rbv("BinY"), Format.CONFIG_SIGNAL]
+    bin_z: A[SignalRW[int], PvSuffix.rbv("BinZ"), Format.CONFIG_SIGNAL]
 
     name_: A[SignalRW[str], PvSuffix.rbv("Name")]
 
-    min_z: A[SignalRW[int], PvSuffix.rbv("MinZ")]
+    min_z: A[SignalRW[int], PvSuffix.rbv("MinZ"), Format.CONFIG_SIGNAL]
 
     auto_size_x: A[SignalRW[bool], PvSuffix.rbv("AutoSizeX"), Format.CONFIG_SIGNAL]
     auto_size_y: A[SignalRW[bool], PvSuffix.rbv("AutoSizeY"), Format.CONFIG_SIGNAL]
@@ -407,8 +407,10 @@ class NDROIIO(NDReadablePluginIO):
     enable_z: A[SignalRW[bool], PvSuffix.rbv("EnableZ"), Format.CONFIG_SIGNAL]
 
     enable_scale: A[SignalRW[bool], PvSuffix.rbv("EnableScale"), Format.CONFIG_SIGNAL]
-    scale: A[SignalRW[float], PvSuffix.rbv("Scale")]
-    data_type_out: A[SignalRW[ADBaseDataType], PvSuffix.rbv("DataTypeOut")]
+    scale: A[SignalRW[float], PvSuffix.rbv("Scale"), Format.CONFIG_SIGNAL]
+    data_type_out: A[
+        SignalRW[ADBaseDataType], PvSuffix.rbv("DataTypeOut"), Format.CONFIG_SIGNAL
+    ]
     collapse_dims: A[SignalRW[bool], PvSuffix.rbv("CollapseDims"), Format.CONFIG_SIGNAL]
 
 
