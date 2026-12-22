@@ -29,10 +29,11 @@ than `NumFramesChunks`. NDAttribute datasets have their own chunk (`NDAttributeC
 which flushes every dataset.
 
 Issue #1309 wants an Xspress at 400 Hz to write 200 frames per chunk, so it flushes at
-2 Hz. When HDF5 flushes a partly filled chunk it writes the whole chunk, and again at
-every later flush until the chunk is full. An uncompressed chunk is rewritten in place,
-which only costs I/O. A compressed chunk changes size, and under SWMR the old space is
-never freed, so every partial flush makes the file bigger.
+2 Hz. The requirement is a flush rate, so a writer needs the frame period, which step
+scans know too. When HDF5 flushes a partly filled chunk it writes the whole chunk, and
+again at every later flush until the chunk is full. An uncompressed chunk is rewritten in
+place, which only costs I/O. A compressed chunk changes size, and under SWMR the old space
+is never freed, so every partial flush makes the file bigger.
 
 Chunk size also decides how fast a file reads at rest. NDAttribute chunks are interleaved
 with the image chunks, so reading an attribute back costs a seek per chunk. An attribute
@@ -57,13 +58,23 @@ provider flushes before it publishes, and only when the counter has moved. We di
 flush on a timer, as Malcolm does every second, as that flushes when there is nothing to
 publish.
 
-### Chunks are sized from the flush period and a byte cap
+### Data logics get the period of one collection
 
-Data logics get `flush_period` from `start_provider`, with the period of one collection,
-`exposures_per_collection * (livetime + deadtime)`. This is the shortest period, so a
-chunk is sized for the fastest rate. For `EXTERNAL_LEVEL` the plan may set `livetime` and
-`deadtime` to the shortest gate period it expects; the default `collection_timeout` uses
-them too. A trigger pattern with no regular period leaves them at 0, which means unknown.
+`start_provider` gets `flush_period` and the period of one collection,
+`exposures_per_collection * (livetime + deadtime)`, not of one exposure: a writer after a
+plugin that averages exposures sees one frame per collection. This is the shortest
+period, so a chunk is sized for the fastest rate.
+
+- For `EXTERNAL_LEVEL` the plan may set `livetime` and `deadtime` to the shortest gate
+  period it expects. A trigger pattern with no regular period leaves them at 0, which
+  means unknown and gives 1 frame per chunk.
+- A `livetime` of 0 means "whatever is set on the detector". If
+  `OPHYD_ASYNC_PRESERVE_DETECTOR_STATE=YES`, `prepare()` reads the real values back with
+  `default_trigger_info()` after preparing the trigger logic, when the hardware holds
+  them. This is opt-in for the same reason as the implicit prepare in `trigger()`: it
+  reads hardware state. Otherwise the period is the deadtime alone.
+
+### Chunks are sized from the flush period and a byte cap
 
 ```python
 frames_per_flush = max(1, round(flush_period / collection_period))  # 1 if period is 0
@@ -71,14 +82,10 @@ frames_in_cap = max(1, max_chunk_bytes // frame_bytes)
 frames_per_chunk = min(frames_per_flush, frames_in_cap)
 ```
 
-`frame_bytes` comes from the shape and data type the data logic already reads to describe
-the data. `max_chunk_bytes` is an argument of the data logic, 16 MiB by default to match
-the GPFS block.
-
-The flush follows the chunk: `NumFramesChunks` = `NumFramesFlush` = `frames_per_chunk`.
-With 211 frames per flush and 100 frames in the cap, a chunk is 100 frames and is flushed
-as it fills. As the chunk cache holds one chunk, each full chunk is written once however
-often it is flushed, so flushing later would only delay readers.
+`max_chunk_bytes` is an argument of the data logic, 16 MiB by default to match the GPFS
+block. The flush follows the chunk: `NumFramesChunks` = `NumFramesFlush` =
+`frames_per_chunk`. As the chunk cache holds one chunk, each full chunk is written once
+however often it is flushed, so flushing later would only delay readers.
 
 Chunking is chosen when the file opens, as ADCore refuses to change it while a file is
 open. Later scans into the same file keep it.
@@ -87,7 +94,7 @@ open. Later scans into the same file keep it.
 
 A compressed chunk must never be flushed while partly filled, and `FlushNow` is pressed
 for the NDAttributes whenever `NumCaptured` has moved, so compressed images use one frame
-per chunk. Images are compressed if the HDF writer's `Compression` is not `None`.
+per chunk.
 
 | Writer | Images | Small per-frame datasets | Flush |
 |---|---|---|---|
@@ -115,13 +122,11 @@ about it from the first frame, and then refuses any chunk of more than one frame
 the codec at prepare would mean following the plugin chain, which
 [ADR 0023](0023-runtime-readable-format.md) rejected as too large.
 
-So `ADHDFDataLogic` takes `calculate_chunking`, default `True`. With `False` the data
-logic leaves `NumFramesChunks` and `NDAttributeChunk` as set on the IOC, reads them back
-to describe the data, and sets `NumFramesFlush` to the chunk as above. This is for frames
-compressed upstream, where the IOC must be set to 1 frame per chunk, and for any
-filesystem that needs a particular chunk layout, as chunking is fixed in the file but the
-flush period can change for each scan. If `Compression` is not `None` and the IOC's chunk
-holds more than one frame, prepare raises, as a compressed chunk must hold one frame.
+So `ADHDFDataLogic` takes `calculate_chunking`, default `True`. With `False` the IOC's
+chunking is kept and only `NumFramesFlush` is set. This is for frames compressed
+upstream, and for any filesystem that needs a particular chunk layout, as chunking is
+fixed in the file but the flush period can change for each scan. If `Compression` is not
+`None` and the IOC's chunk holds more than one frame, prepare raises.
 
 ### Upstream fixes are needed before some of this
 
@@ -136,11 +141,9 @@ holds more than one frame, prepare raises, as a compressed chunk must hold one f
 
 - Plans that set nothing get 1 frame per chunk on areaDetector, as main did on a fresh
   IOC. An IOC with a tuned `NumFramesChunks` keeps it only with
-  `calculate_chunking=False`. `NumFramesFlush` is always set to the chunk. A plan that
-  wants larger chunks sets `flush_period` and a period.
-- The `livetime` and `deadtime` docstrings say what they mean for `EXTERNAL_LEVEL`.
+  `calculate_chunking=False`. A plan that wants larger chunks sets `flush_period` and a
+  period.
 - A detector with an NDCodec plugin upstream of its HDF writer must pass
   `calculate_chunking=False`, or a `flush_period` above one frame makes the writer refuse
   every frame.
 - The PandA no longer spins while it captures.
-- Issues go to PandABlocks-client (spin at 0) and fastcs-xspress (set both chunk values).
