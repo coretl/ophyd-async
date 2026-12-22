@@ -50,8 +50,8 @@ def _stored_formats(device: Device) -> dict[str, str | None]:
     A default child that has been removed is stored as `None`. A child that is not
     within its owner has no path to store it against, so it is skipped.
     """
-    paths: dict[Device, str] = {device: ""}
-    paths.update({dev: path for path, dev in walk_devices(device).items()})
+    tree = walk_devices(device, include_root=True)
+    paths: dict[Device, str] = {dev: path for path, dev in tree.items()}
     readables = [dev for dev in paths if isinstance(dev, StandardReadable)]
     stored: dict[str, str | None] = {}
     for owner in readables:
@@ -203,14 +203,11 @@ def apply_readable_formats(
         # at its construction default, then set what they do mention
         # Each reset covers the StandardReadables below it, so only the nearest
         # ones need calling
-        if isinstance(device, StandardReadable):
-            device.reset_readable_formats()
-        else:
-            nearest = walk_devices(
-                device, match=StandardReadable, recurse_on_match=False
-            )
-            for readable in nearest.values():
-                readable.reset_readable_formats()
+        nearest = walk_devices(
+            device, match=StandardReadable, recurse_on_match=False, include_root=True
+        )
+        for readable in nearest.values():
+            readable.reset_readable_formats()
         for owner, owner_formats in formats.items():
             for child, format in owner_formats.items():
                 owner.set_readable_format(child, format)
