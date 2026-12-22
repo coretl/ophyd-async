@@ -19,7 +19,7 @@ from event_model import DataKey
 from ._device import Device, DeviceMap, DeviceVector
 from ._device_filler import _get_device_dict_child_datatype
 from ._protocol import AsyncConfigurable, AsyncReadable, AsyncStageable
-from ._signal import SignalR, walk_devices
+from ._signal import SignalR, _walk_devices, walk_devices
 from ._standard_base import _StandardBase
 from ._utils import _gather_or_cancel_all, get_origin_class, merge_gathered_dicts
 
@@ -485,7 +485,9 @@ class StandardReadable(
         """
         if not isinstance(device, Device):
             raise TypeError(f"{device!r} is not a Device")
-        if self._constructed and device not in walk_devices(self).values():
+        # Lazy, so the walk stops as soon as the device is found
+        devices_below = (d for _, d in _walk_devices(self, Device, True, ""))
+        if self._constructed and device not in devices_below:
             warnings.warn(
                 f"{self.name or self}: {device.name or device} is not within "
                 f"{self.name or self}, so its format will not be stored in snapshots",
