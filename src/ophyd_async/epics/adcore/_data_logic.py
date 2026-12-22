@@ -200,7 +200,7 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             ),
         )
         frame_bytes = math.prod(shape) * dtype.itemsize
-        frames_per_chunk, attribute_chunk = await self._chunking(
+        frames_per_chunk, attribute_chunk = await self._calculate_chunk_sizes(
             frame_bytes, collection_period, flush_period
         )
         main_dataset = StreamResourceInfo(
@@ -248,7 +248,7 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
             flush_signal=self.writer.flush_now,
         )
 
-    async def _chunking(
+    async def _calculate_chunk_sizes(
         self, frame_bytes: int, collection_period: float, flush_period: float
     ) -> tuple[int, int]:
         """Return the frames per image chunk and the values per NDAttribute chunk."""
