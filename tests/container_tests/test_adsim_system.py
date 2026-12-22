@@ -118,7 +118,7 @@ def adsim(RE: RunEngine, shared_tmp_path: Path) -> AreaDetector:
                 provider, writer_suffix="HDF5:", always_enable=True
             ),
             driver_suffix="DET:",
-            plugins={"proc1": process_plugin},
+            plugins={"proc": process_plugin},
         )
 
     return adsim

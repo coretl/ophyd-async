@@ -34,8 +34,7 @@ class AreaDetector(StandardDetector, Generic[ADBaseIOT]):
     readable, as is each writer a factory makes. The factories are given all the
     plugins, to parse their NDAttributes.
 
-    :param plugins: All the detector's plugins by attribute name, those the
-        caller passes and those the detector creates, such as its process plugin.
+    :param plugins: All the detector's plugins by attribute name.
     """
 
     def __init__(
@@ -125,30 +124,25 @@ class AreaDetector(StandardDetector, Generic[ADBaseIOT]):
         return plugin
 
 
-def plugins_with_proc(
+def find_proc_plugin(
     plugins: Mapping[str, NDPluginBaseIO] | None,
-    prefix: str,
-    proc_suffix: str | None,
-) -> tuple[dict[str, NDPluginBaseIO], NDProcessIO | None]:
-    """Add a process plugin made from proc_suffix to plugins.
+) -> NDProcessIO | None:
+    """Find the process plugin to filter exposures into collections with.
 
-    :param plugins: The caller's plugins, which must not include "proc"
-    :param prefix: The detector's PV prefix
-    :param proc_suffix: The process plugin's PV suffix, if it has one
-    :returns: The plugins with "proc" added, and the process plugin
+    This is the plugin called "proc", or failing that the first `NDProcessIO`
+    in `plugins`, with a warning. Only the detector's trigger logic uses it, so
+    it stays under its own name in `plugins`.
+
+    :param plugins: The detector's plugins
+    :returns: The process plugin, or None if there isn't one
+    :raises TypeError: If the plugin called "proc" is not an `NDProcessIO`
     """
-    plugins = dict(plugins or {})
-    if "proc" in plugins:
-        msg = "Pass proc_suffix to add a process plugin, not plugins['proc']"
-        raise ValueError(msg)
-    proc = None
-    if proc_suffix:
-        proc = NDProcessIO(prefix + proc_suffix)
-        plugins["proc"] = proc
-    return plugins, proc
+    return _find_plugin(
+        plugins, NDProcessIO, "proc", "filter exposures into collections"
+    )
 
 
-def _find_cb_plugin(plugins: Mapping[str, NDPluginBaseIO]) -> NDCircularBuffIO:
+def _find_cb_plugin(plugins: Mapping[str, NDPluginBaseIO] | None) -> NDCircularBuffIO:
     """Find the circular buffer plugin that gates continuous acquisition.
 
     This is the plugin called "cb", or failing that the first `NDCircularBuffIO`
@@ -159,21 +153,46 @@ def _find_cb_plugin(plugins: Mapping[str, NDPluginBaseIO]) -> NDCircularBuffIO:
     :raises TypeError: If the plugin called "cb" is not an `NDCircularBuffIO`
     :raises ValueError: If there is no `NDCircularBuffIO` in `plugins`
     """
-    if "cb" in plugins:
-        cb = plugins["cb"]
-        if not isinstance(cb, NDCircularBuffIO):
-            msg = f"plugins['cb'] must be an NDCircularBuffIO, got {type(cb).__name__}"
+    cb = _find_plugin(plugins, NDCircularBuffIO, "cb", "gate acquisition")
+    if cb is None:
+        msg = "No NDCircularBuffIO in plugins, pass one as plugins['cb']"
+        raise ValueError(msg)
+    return cb
+
+
+def _find_plugin(
+    plugins: Mapping[str, NDPluginBaseIO] | None,
+    plugin_type: type[NDPluginBaseIOT],
+    name: str,
+    purpose: str,
+) -> NDPluginBaseIOT | None:
+    """Find the plugin called `name`, or failing that the first `plugin_type`.
+
+    :param plugins: The detector's plugins
+    :param plugin_type: The type of the plugin
+    :param name: The conventional name of the plugin
+    :param purpose: What the plugin is used to do, for the warning
+    :returns: The plugin, or None if there isn't one
+    :raises TypeError: If the plugin called `name` is not a `plugin_type`
+    """
+    plugins = plugins or {}
+    if name in plugins:
+        named = plugins[name]
+        if not isinstance(named, plugin_type):
+            msg = (
+                f"plugins['{name}'] must be an {plugin_type.__name__}, "
+                f"got {type(named).__name__}"
+            )
             raise TypeError(msg)
-        return cb
-    for name, plugin in plugins.items():
-        if isinstance(plugin, NDCircularBuffIO):
+        return named
+    for other_name, plugin in plugins.items():
+        if isinstance(plugin, plugin_type):
             logger.warning(
-                f"No plugin called 'cb', so using plugins['{name}'] to gate "
-                "acquisition. Call it 'cb' to silence this warning"
+                f"No plugin called '{name}', so using plugins['{other_name}'] to "
+                f"{purpose}. Call it '{name}' to silence this warning"
             )
             return plugin
-    msg = "No NDCircularBuffIO in plugins, pass one as plugins['cb']"
-    raise ValueError(msg)
+    return None
 
 
 class ContAcqDetector(AreaDetector[ADBaseIOT]):
@@ -183,13 +202,13 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
     :param writer_factories: Factories for file writer plugins and their data logics
     :param driver_cls: IO class for the driver, defaults to ADBaseIO
     :param driver_suffix: Suffix for the driver PV, defaults to "cam1:"
-    :param proc_suffix: Suffix for the NDProcessIO plugin PV, if any, defaults to None
     :param num_frames_to_skip:
         Incoming frames to skip before each CB gate opening, defaults to 0
     :param plugins:
-        areaDetector plugins to add, each registered as a readable. "proc" is
-        reserved: use proc_suffix instead. The `NDCircularBuffIO` called "cb",
-        or failing that the first one, gates acquisition.
+        areaDetector plugins to add, each registered as a readable. The
+        `NDCircularBuffIO` called "cb", or failing that the first one, gates
+        acquisition. The `NDProcessIO` called "proc", or failing that the first
+        one, is used to filter exposures into collections.
     :param config_sigs: Additional signals to include in configuration
     :param name: Name for the detector device
     """
@@ -200,15 +219,14 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
         *writer_factories: ADDataFactory,
         driver_cls: type[ADBaseIOT] = ADBaseIO,
         driver_suffix: str = "cam1:",
-        proc_suffix: str | None = None,
         num_frames_to_skip: int = 0,
         plugins: dict[str, NDPluginBaseIO] | None = None,
         config_sigs: Sequence[SignalR] = (),
         name: str = "",
     ) -> None:
         driver = driver_cls(prefix + driver_suffix)
-        plugins, proc = plugins_with_proc(plugins, prefix, proc_suffix)
         cb_plugin = _find_cb_plugin(plugins)
+        proc = find_proc_plugin(plugins)
         super().__init__(
             driver,
             prefix,

@@ -131,13 +131,17 @@ async def test_cont_acq_skips_dirty_frames(
     only subsequent frames are forwarded, and completion requires enough
     exposures for one collection, advancing the saved collection index by one.
     """
+    plugins: dict[str, adcore.NDPluginBaseIO] = {
+        "cb": adcore.NDCircularBuffIO("PREFIX:CB1:")
+    }
+    if proc_suffix:
+        plugins["proc"] = adcore.NDProcessIO("PREFIX:" + proc_suffix)
     async with init_devices(mock=True):
         det = adcore.ContAcqDetector(
             "PREFIX:",
             adcore.ADDataFactory.hdf(static_path_provider),
-            proc_suffix=proc_suffix,
             num_frames_to_skip=num_frames_to_skip,
-            plugins={"cb": adcore.NDCircularBuffIO("PREFIX:CB1:")},
+            plugins=plugins,
         )
     cb = det.get_plugin("cb", adcore.NDCircularBuffIO)
     writer = det.get_plugin("hdf", adcore.NDFileHDF5IO)
