@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>ophyd_async.fastcs.odin &#8212; ophyd-async 0.1.dev1090+g24036097d documentation</title>
+    <title>ophyd_async.fastcs.odin &#8212; ophyd-async 0.1.dev1091+g974b11202 documentation</title>
   
   
   
@@ -41,7 +41,7 @@
   <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8" />
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8" />
 
-    <script src="../../_static/documentation_options.js?v=cb7ae7e9"></script>
+    <script src="../../_static/documentation_options.js?v=a877e1ba"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -136,8 +136,8 @@
       
     
     
-    <img src="../../_static/ophyd-async-logo.svg" class="logo__image only-light" alt="ophyd-async 0.1.dev1090+g24036097d documentation - Home"/>
-    <img src="../../_static/ophyd-async-logo.svg" class="logo__image only-dark pst-js-only" alt="ophyd-async 0.1.dev1090+g24036097d documentation - Home"/>
+    <img src="../../_static/ophyd-async-logo.svg" class="logo__image only-light" alt="ophyd-async 0.1.dev1091+g974b11202 documentation - Home"/>
+    <img src="../../_static/ophyd-async-logo.svg" class="logo__image only-dark pst-js-only" alt="ophyd-async 0.1.dev1091+g974b11202 documentation - Home"/>
   
   
 </a></div>
@@ -782,9 +782,10 @@
 <span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">ophyd_async.fastcs.odin.</span></span><span class="sig-name descname"><span class="pre">OdinDataLogic</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path_provider</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="ophyd_async.core.html#ophyd_async.core.PathProvider" title="ophyd_async.core.PathProvider"><span class="pre">PathProvider</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">odin</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#ophyd_async.fastcs.odin.OdinIO" title="ophyd_async.fastcs.odin._io.OdinIO"><span class="pre">OdinIO</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">detector_bit_depth</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="ophyd_async.core.html#ophyd_async.core.SignalR" title="ophyd_async.core.SignalR"><span class="pre">SignalR</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><span class="pre">int</span></a><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pixel_mask</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="ophyd_async.core.html#ophyd_async.core.SignalRW" title="ophyd_async.core.SignalRW"><span class="pre">SignalRW</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ophyd_async/fastcs/odin/_data_logic.html#OdinDataLogic"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.fastcs.odin.OdinDataLogic" title="Link to this definition">#</a></dt>
 <dd><p>Bases: <a class="reference internal" href="ophyd_async.core.html#ophyd_async.core.DetectorDataLogic" title="ophyd_async.core.DetectorDataLogic"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ophyd_async.core.DetectorDataLogic</span></code></a></p>
 <p>Abstract base class for detector data logic and handling.</p>
-<p>Implementations must implement either prepare_unbounded for data sources
-that work with step scans as well as flyscans, or prepare_single for those
-that only work with step scans.</p>
+<p>Implementations must override <code class="docutils literal notranslate"><span class="pre">prepare_unbounded</span></code>. A source that produces a
+single value per event, like a plugin scalar, does not need a data logic at
+all: register its signal with
+<a class="reference internal" href="ophyd_async.core.html#ophyd_async.core.StandardReadable.set_readable_format" title="ophyd_async.core.StandardReadable.set_readable_format"><code class="xref myst py py-meth docutils literal notranslate"><span class="pre">StandardReadable.set_readable_format</span></code></a> instead.</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="ophyd_async.fastcs.odin.OdinDataLogic.prepare_unbounded">
 <span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">prepare_unbounded</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">datakey_name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="ophyd_async.core.html#ophyd_async.core.StreamableDataProvider" title="ophyd_async.core.StreamableDataProvider"><span class="pre">StreamableDataProvider</span></a></span></span><a class="reference internal" href="../../_modules/ophyd_async/fastcs/odin/_data_logic.html#OdinDataLogic.prepare_unbounded"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ophyd_async.fastcs.odin.OdinDataLogic.prepare_unbounded" title="Link to this definition">#</a></dt>
