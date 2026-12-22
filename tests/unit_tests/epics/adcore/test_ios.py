@@ -1,3 +1,5 @@
+from typing import Annotated as A
+
 import pytest
 
 from ophyd_async.core import init_devices
@@ -8,7 +10,9 @@ from ophyd_async.epics.adcore import (
     NDPvaIO,
     NDROIStatIO,
     NDROIStatNIO,
+    NDStatsIO,
 )
+from ophyd_async.epics.core import EpicsDevice, PvSuffix
 
 
 def test_roi_stats_channels_initialisation():
@@ -52,3 +56,23 @@ def test_process_tiff_suffix_is_deprecated():
         proc = NDProcessIO("PREFIX:Proc1:", tiff_suffix="TIFF:")
     assert isinstance(proc.tiff, NDFileTIFFIO)
     assert proc.tiff.file_path.source == "ca://PREFIX:Proc1:TIFF:FilePath_RBV"
+
+
+@pytest.mark.parametrize(
+    "prefix, with_pvi, expected_pv_prefix",
+    [
+        ("PREFIX:", False, "ca://PREFIX:STAT:"),
+        ("pva://PREFIX:", False, "pva://PREFIX:STAT:"),
+        ("PREFIX:", True, "ca://PREFIX:STAT:"),
+    ],
+)
+def test_declared_plugin_array_sizes(
+    prefix: str, with_pvi: bool, expected_pv_prefix: str
+):
+    class Detector(EpicsDevice):
+        stats: A[NDStatsIO, PvSuffix("STAT:")]
+
+    detector = Detector(prefix, with_pvi=with_pvi)
+    assert [signal.source for signal in detector.stats.array_sizes.values()] == [
+        f"{expected_pv_prefix}ArraySize{i}_RBV" for i in range(10)
+    ]
