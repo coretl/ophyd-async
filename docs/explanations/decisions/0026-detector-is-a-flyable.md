@@ -32,20 +32,8 @@ it.
 `logic` returns a `DetectorLogic`, and the work of a scan moves into it: preparing the
 trigger logic, starting the data providers, arming and waiting. It is a plain class
 with no reference back to its Device, as [ADR 0017](0017-standard-movable.md) requires.
-
-```python
-class MyDetector(StandardDetector):
-    def __init__(self, prefix: str, name: str = "") -> None:
-        self.driver = MyDriverIO(prefix)
-        super().__init__(name=name)
-
-    @cached_property
-    def logic(self) -> DetectorLogic:
-        return DetectorLogic(
-            trigger=MyTriggerLogic(self.driver),
-            acquire=MyAcquireLogic(self.driver),
-        )
-```
+`DetectorLogic(trigger=..., acquire=..., data=...)` takes each logic by keyword, and an
+object fills only the role it is passed as, even if its class could fill another.
 
 - `add_detector_logics()` is removed, not kept as a forwarder. A detector's logics are
   fixed for its lifetime, and one way to wire them is enough.
@@ -61,17 +49,13 @@ class MyDetector(StandardDetector):
 A value can be both a registered signal and written by a data logic. For example, the HDF
 writer can write an areaDetector plugin's scalar as an NDAttribute. The two cannot both
 be kept under one name: a stream's datakeys are unique, and each is either in the events
-or in a stream resource. While the detector is prepared:
+or in a stream resource. So while the detector is prepared, the registered signal is left
+out of `read()` and `describe()`, even if it is registered on a child `StandardReadable`.
+It keeps its hint, because the replacement has the same name.
 
-- A registered signal with the name of a provider's datakey is left out of `read()` and
-  `describe()`. It keeps its hint, because the replacement has the same name.
-- The datakey must have the signal's dtype and shape, or that shape with a leading
-  `collections_per_event` dimension. Otherwise `describe()` raises `ValueError`: two
-  different things share a name, and one must be renamed.
-
-`StandardReadable` does this through a private hook: a subclass supplies a mapping from
-datakey name to the `DataKey` that replaces it. The registered signal with that name is
-left out, even if it is registered on a child `StandardReadable`.
+The datakey must have the signal's dtype and shape, or that shape with a leading
+`collections_per_event` dimension. Otherwise `describe()` raises `ValueError`: two
+different things share a name, and one must be renamed.
 
 ### The detector flies with one `fly()` generator
 
@@ -95,16 +79,15 @@ acquisition.
   takes it. The detector cannot be prepared again before then, so nothing replaces it.
 - If it is still armed at `unstage()`, it is closed then, not at garbage collection.
   Stopping the detector stays the job of `ensure_stopped()`.
-- `ADAcquireLogic` writes `WaitForPlugins`, on by default, at every `stage()`. Without
-  it a step scan can silently read the plugin scalars of the previous frame.
-  `ADContAcqAcquireLogic` has no such option, because its driver never stops acquiring.
+- `ADAcquireLogic` writes `WaitForPlugins` at every `stage()`. Without it a step scan can
+  silently read the plugin scalars of the previous frame.
 
 ### One kickoff per prepare
 
 The detector used to be prepared for N events and kicked off a few at a time, through
 `events_to_kickoff`. Nothing in ophyd-async set it, so it is removed. `kickoff()` starts
-the whole scan, as for every other flyer, and a second `kickoff()` needs a new
-`prepare()`. A detector with no data logic is still a valid flyer for its triggering.
+the whole scan, as for every other flyer. A detector with no data logic is still a valid
+flyer for its triggering.
 
 ### One context per prepare, kept until the next `stage()`
 
@@ -116,24 +99,21 @@ logic is not prepared again at each step point.
 
 - `stage()` forgets the context. A failed `prepare()` needs `unstage()` and `stage()`, so
   the retry is a first prepare and starts every data logic again.
-- The context outlives `complete()`, so `collect_while_completing` can still collect.
+- The context outlives `complete()`, so `collect_while_completing` can still collect, and
+  `describe()` and the collect verbs still work after a failed fly.
 - In a step scan, a collect publishes up to the point that `trigger()` waited for. It
   does not read the counter again, so it publishes exactly what `trigger()` saw.
 
-`trigger()` runs in a `TRIGGERING` state. So `unstage()` cancels it, `kickoff()` cannot
-overlap it, and a failed `trigger()` needs `unstage()`. If nothing is prepared, it
-prepares first.
+`trigger()` runs in a `TRIGGERING` state, so `unstage()` cancels it and `kickoff()`
+cannot overlap it. If nothing is prepared, it prepares first.
 
 ## Consequences
 
-- A verb called out of order raises `TransitionError`, not `Prepare not run`. A verb that
-  changes the state names the states it may start from (`<name>: cannot go to FLYING from
-  STAGED, allowed from: PREPARED`). A verb that only reads the context needs a successful
-  `prepare()` since `stage()` (`<name>: describe needs a successful prepare() first`), so
-  `describe()` and the collect verbs still work after a failed fly. `read()` also needs a
-  `trigger()` first, and raises rather than return nothing.
-- `StandardDetector` no longer implements `stage`, `unstage`, `kickoff` or `complete`, so
-  changes to the flyer reach detectors too. It overrides none of the flyer's verbs.
-  Instead it adds `__on_*` hooks for `read()`, `describe()`, `hints`, the replaced
-  datakeys and `unstage()`. Hooks in lists, unlike overridden verbs, do not shadow each
+- A verb called out of order raises `TransitionError`, naming the states it may start
+  from, rather than `Prepare not run`. `read()` before a `trigger()` raises rather than
+  return nothing.
+- `StandardDetector` overrides none of the flyer's verbs, so changes to the flyer reach
+  detectors too. It adds hooks to the tuples of
+  [ADR 0024](0024-standard-detector-is-a-standard-readable.md), and for the replaced
+  datakeys and `unstage()`; hooks in lists, unlike overridden verbs, do not shadow each
   other through the MRO when mix-ins share a Device.
