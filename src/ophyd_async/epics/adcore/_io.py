@@ -21,7 +21,6 @@ from ophyd_async.core import (
     SignalFormat,
     SignalR,
     SignalRW,
-    SignalW,
     StandardReadable,
     StrictEnum,
     SubsetEnum,
@@ -413,26 +412,6 @@ class NDROIIO(NDReadablePluginIO):
     collapse_dims: A[SignalRW[bool], PvSuffix.rbv("CollapseDims"), Format.CONFIG_SIGNAL]
 
 
-class NDStatsTimeSeriesIO(EpicsDevice):
-    """The NDPluginTimeSeries that NDPluginStats embeds, at the `TS:` sub-prefix.
-
-    Its `enable_callbacks` is separate from the stats plugin's own.
-    """
-
-    enable_callbacks: A[SignalRW[EnableDisable], PvSuffix.rbv("EnableCallbacks")]
-
-
-class NDStatsTSAcquireMode(StrictEnum):
-    """Whether an NDPluginStats time series stops when full or wraps around.
-
-    Mirrors the `TSAcquireMode` record in
-    ADCore/db/NDTimeSeries.template.
-    """
-
-    FIXED_LENGTH = "Fixed length"
-    CIRCULAR_BUFFER = "Circ. buffer"
-
-
 class NDStatsIO(NDReadablePluginIO):
     """Plugin for computing statistics from an image or ROI within an image.
 
@@ -462,24 +441,12 @@ class NDStatsIO(NDReadablePluginIO):
     total: A[SignalR[float], PvSuffix("Total_RBV"), Format.HINTED_UNCACHED_SIGNAL]
     net: A[SignalR[float], PvSuffix("Net_RBV")]
     # Time series. NDStats delegates its time series to an embedded
-    # NDPluginTimeSeries instance, so the controls live under an inner "TS:"
-    # prefix while the per-statistic arrays are named by NDStats itself at the
-    # plugin's own prefix. ts_num_points sizes the buffer, ts_acquire erases and
-    # starts it (writing 1 clears the arrays and resets ts_current_point to 0),
-    # ts_current_point reports progress, writing 1 to ts_read posts the arrays
-    # while acquiring, each ts_<statistic> holds the series of that statistic and
-    # ts_timestamp holds the per-point acquisition times. The embedded plugin
-    # takes no points while ts_plugin.enable_callbacks is Disable, which is the
-    # IOC's default.
+    # NDPluginTimeSeries instance, the ts child, which has the controls, while the
+    # per-statistic arrays are named by NDStats itself at the plugin's own prefix.
+    # Each ts_<statistic> holds the series of that statistic and ts_timestamp holds
+    # the per-point acquisition times.
     # These are not registered as readables: the scalars serve read(), and the
     # arrays are consumed by TimeSeriesDataLogic as event pages.
-    ts_plugin: A[NDStatsTimeSeriesIO, PvSuffix("TS:")]
-    ts_acquire: A[SignalRW[bool], PvSuffix("TS:TSAcquire"), EpicsOptions(wait=non_zero)]
-    ts_read: A[SignalW[bool], PvSuffix("TS:TSRead")]
-    ts_num_points: A[SignalRW[int], PvSuffix("TS:TSNumPoints")]
-    ts_current_point: A[SignalR[int], PvSuffix("TS:TSCurrentPoint")]
-    ts_acquiring: A[SignalR[bool], PvSuffix("TS:TSAcquiring")]
-    ts_acquire_mode: A[SignalRW[NDStatsTSAcquireMode], PvSuffix.rbv("TS:TSAcquireMode")]
     ts_min_value: A[SignalR[Array1D[np.float64]], PvSuffix("TSMinValue")]
     ts_min_x: A[SignalR[Array1D[np.float64]], PvSuffix("TSMinX")]
     ts_min_y: A[SignalR[Array1D[np.float64]], PvSuffix("TSMinY")]
@@ -552,6 +519,15 @@ class NDStatsIO(NDReadablePluginIO):
     hist_above: A[SignalR[int], PvSuffix("HistAbove_RBV")]
     hist_entropy: A[SignalR[float], PvSuffix("HistEntropy_RBV")]
     histogram: A[SignalR[Array1D[np.float64]], PvSuffix("Histogram_RBV")]
+
+    def __init__(self, prefix: str = "", with_pvi: bool = False, name: str = ""):
+        # ts.ts_num_points sizes the buffer, ts.ts_acquire erases and starts it
+        # (writing 1 clears the arrays and resets ts.ts_current_point to 0),
+        # ts.ts_current_point reports progress and ts.ts_read posts the arrays while
+        # acquiring. The embedded plugin takes no points while its own
+        # ts.enable_callbacks is Disable, which is the IOC's default.
+        self.ts = NDTimeSeriesIO(f"{prefix}TS:")
+        super().__init__(prefix, with_pvi, name)
 
     def get_nd_params(self) -> Sequence[NDParam]:
         """The statistics, switched by `compute_statistics` or `compute_centroid`."""

@@ -44,7 +44,7 @@ from ._io import (
     NDROIStatIO,
     NDROIStatTSControl,
     NDStatsIO,
-    NDStatsTSAcquireMode,
+    NDTimeSeriesAcquireMode,
     plugin_is_enabled,
 )
 from ._ndattribute import (
@@ -507,7 +507,7 @@ class TimeSeriesDataLogic(BoundedDataLogic[EventPageDataProvider]):
     as NDAttributes instead (see `ADHDFDataLogic`).
 
     For an `NDStatsIO`, arming writes the fixed-length mode and then 1 to
-    `ts_acquire`, and `ts_read` posts the arrays. For an `NDROIStatIO` it
+    `ts.ts_acquire`, and `ts.ts_read` posts the arrays. For an `NDROIStatIO` it
     writes ERASE_START to `ts_control`, the plugin stops acquiring by itself
     when the buffer is full, and READ posts the arrays. Each ROI channel has its
     own timestamp array, and that of the first channel published is used.
@@ -547,11 +547,11 @@ class TimeSeriesDataLogic(BoundedDataLogic[EventPageDataProvider]):
         await self._logic.arm(num_collections)
         # The IOC resets the count within the put, but its monitor may arrive
         # after the put's readback, and the detector reads the count next
-        await wait_for_value(self.plugin.ts_current_point, 0, timeout=DEFAULT_TIMEOUT)
+        await wait_for_value(self._logic.current_point, 0, timeout=DEFAULT_TIMEOUT)
         return EventPageDataProvider(
             arrays,
             timestamp,
-            collections_written_signal=self.plugin.ts_current_point,
+            collections_written_signal=self._logic.current_point,
             collections_per_event=collections_per_event,
             refresh=self._logic.post_arrays,
         )
@@ -570,6 +570,10 @@ class _StatsTimeSeriesLogic:
 
     stats: NDStatsIO
 
+    @property
+    def current_point(self) -> SignalR[int]:
+        return self.stats.ts.ts_current_point
+
     def timestamp_and_capacity(
         self, params: Sequence[NDParam]
     ) -> tuple[SignalR[Array1D[np.float64]], SignalR[int]]:
@@ -578,24 +582,24 @@ class _StatsTimeSeriesLogic:
     async def arm(self, num_collections: int) -> None:
         """Size the buffer, then erase the arrays and start filling them."""
         # Fixed-length mode before arming. Writing 1 to ts_acquire clears the
-        # arrays and resets ts_current_point to 0. The put completes when the
-        # buffer is full, so do not wait for it.
+        # arrays and resets ts_current_point to 0. TSAcquire is busy until the
+        # buffer is full, so do not wait for the put to complete.
         # The embedded time series plugin ignores the stats until it is enabled
         await asyncio.gather(
-            self.stats.ts_plugin.enable_callbacks.set(EnableDisable.ENABLE),
-            self.stats.ts_num_points.set(num_collections),
-            self.stats.ts_acquire_mode.set(NDStatsTSAcquireMode.FIXED_LENGTH),
+            self.stats.ts.enable_callbacks.set(EnableDisable.ENABLE),
+            self.stats.ts.ts_num_points.set(num_collections),
+            self.stats.ts.ts_acquire_mode.set(NDTimeSeriesAcquireMode.FIXED_LENGTH),
         )
         await set_and_wait_for_value(
-            self.stats.ts_acquire, True, wait_for_set_completion=False
+            self.stats.ts.ts_acquire, True, wait_for_set_completion=False
         )
 
     async def post_arrays(self) -> None:
         """Ask the plugin to post its arrays, which it does about once a second."""
-        await self.stats.ts_read.set(True)
+        await self.stats.ts.ts_read.trigger()
 
     async def stop(self) -> None:
-        await stop_busy_record(self.stats.ts_acquire)
+        await stop_busy_record(self.stats.ts.ts_acquire)
 
 
 @dataclass(frozen=True)
@@ -603,6 +607,10 @@ class _ROIStatTimeSeriesLogic:
     """How an `NDROIStatIO` arms, posts and stops its time series."""
 
     roistat: NDROIStatIO
+
+    @property
+    def current_point(self) -> SignalR[int]:
+        return self.roistat.ts_current_point
 
     def timestamp_and_capacity(
         self, params: Sequence[NDParam]

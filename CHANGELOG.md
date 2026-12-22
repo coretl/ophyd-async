@@ -73,7 +73,8 @@ These names are removed with no deprecation period:
 - `TriggerInfo.flush_period`, the seconds between flushes of the data being written. `ADHDFDataLogic` sizes its HDF chunks from it (#1309).
 - A `StandardDetector` with no data logic can be kicked off.
 - `adcore.TimeSeriesDataLogic` and `ADDataFactory.time_series(plugin)` publish the time series of an `NDPluginStats` or `NDPluginROIStat` as event pages, for an areaDetector that writes no file.
-- `NDParam`, `NDStatsIO.ts_plugin`, `NDROIStatTSControl`, the `ts_*` time series signals of `NDStatsIO` and `NDROIStatNIO`, and `NDROIStatNIO.net`.
+- `NDStatsIO.ts`, the `NDTimeSeriesIO` that an `NDPluginStats` embeds at `TS:`, which controls its time series.
+- `NDParam`, `NDROIStatTSControl`, the `ts_*` time series arrays of `NDStatsIO` and `NDROIStatNIO`, the `ts_*` time series controls of `NDROIStatIO`, and `NDROIStatNIO.net`.
 - `adcore.NDReadablePluginIO`, the base of `NDROIIO`, `NDStatsIO` and `NDROIStatIO`, which hides at `stage()` what its switches have off. It has `get_nd_params()` and `get_published_nd_params()`.
 - `DetectorTrigger.EXTERNAL_START`, where one external trigger starts all the exposures, for a trigger logic that implements `prepare_start()`, as `EigerTriggerLogic` does.
 
