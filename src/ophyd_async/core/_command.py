@@ -15,6 +15,7 @@ from ._utils import (
     CALCULATE_TIMEOUT,
     DEFAULT_TIMEOUT,
     CalculatableTimeout,
+    Callback,
     NotConnectedError,
     P,
     T,
@@ -53,6 +54,16 @@ class CommandBackend(ABC, Generic[P, T]):
     @abstractmethod
     async def execute(self, *args: P.args, **kwargs: P.kwargs) -> T:
         """Execute the command and return its result."""
+
+    def set_connected_callback(self, callback: Callback[bool] | None) -> None:
+        """Call back with whether the backend is connected, now and on each change.
+
+        The default is for a backend that is always connected.
+
+        :param callback: What to call, or None to stop calling it.
+        """
+        if callback:
+            callback(True)
 
 
 class CommandConnector(DeviceConnector, Generic[P, T]):
