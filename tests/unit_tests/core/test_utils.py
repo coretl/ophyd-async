@@ -270,12 +270,13 @@ async def test_error_handling_init_devices(caplog):
     )
     assert logs[0].levelname == logs[1].levelname == "ERROR"
 
-    assert logs[2].levelname == "DEBUG"
-    assert logs[3].levelname == "DEBUG"
+    assert all(log.levelname == "DEBUG" for log in logs[2:])
     # These messages could come in any order
-    messages = [logs[idx].message for idx in (2, 3)]
-    for protocol in ("pva", "ca"):
-        assert f"signal {protocol}://A_NON_EXISTENT_SIGNAL timed out" in messages
+    assert sorted(log.message for log in logs[2:]) == [
+        "signal ca://A_NON_EXISTENT_SIGNAL timed out",
+        "signal ca://A_NON_EXISTENT_SIGNAL timed out",
+        "signal pva://A_NON_EXISTENT_SIGNAL timed out",
+    ]
 
 
 def test_not_connected_error_output():
