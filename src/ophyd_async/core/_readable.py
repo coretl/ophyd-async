@@ -92,12 +92,12 @@ ReadableEntry = tuple[Device, Literal[Format.CHILD]] | tuple[SignalChild, Signal
 
 #: A child and its format as the verbs read them. Only a `SignalR` has a signal
 #: format.
-ReadableContribution = (
+_ReadableContribution = (
     tuple[Device, Literal[Format.CHILD]] | tuple[SignalR, SignalFormat]
 )
 
 
-def get_readable_contributions(device: Device) -> Iterator[ReadableContribution]:
+def _get_readable_contributions(device: Device) -> Iterator[_ReadableContribution]:
     """Yield each child that contributes to the verbs of a Device, and its format.
 
     For a `StandardReadable` this is each registered child, with a `DeviceVector` or
@@ -114,7 +114,7 @@ def get_readable_contributions(device: Device) -> Iterator[ReadableContribution]
             entries.extend((entry, Format.CHILD) for entry in device.values())
     for entry in entries:
         match entry:
-            # pyright needs these two branches spelled out to infer ReadableContribution
+            # pyright needs these two branches spelled out to infer the yielded type
             case (child, Format.CHILD):
                 if isinstance(child, DeviceVector | DeviceMap) and not isinstance(
                     child, AsyncReadable | AsyncConfigurable
@@ -161,9 +161,9 @@ def _switched_off_names(suppressed: Mapping[str, DataKey | None]) -> set[str]:
 
 def _switched_on_contributions(
     device: Device, switched_off: Collection[str]
-) -> Iterator[ReadableContribution]:
-    """`get_readable_contributions`, leaving out the signals named in `switched_off`."""
-    for entry in get_readable_contributions(device):
+) -> Iterator[_ReadableContribution]:
+    """`_get_readable_contributions` without the signals named in `switched_off`."""
+    for entry in _get_readable_contributions(device):
         child, format = entry
         if format is Format.CHILD or child.name not in switched_off:
             yield entry
@@ -273,7 +273,7 @@ class StandardReadable(
         # HINTED_SIGNAL stages so that caching is set up and read() is fast; a
         # CHILD stages because it may have staging of its own. The uncached and
         # config formats deliberately do not.
-        for entry in get_readable_contributions(self):
+        for entry in _get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncStageable):
@@ -387,7 +387,7 @@ class StandardReadable(
         """What the registered children contribute to `read()`."""
         coros = []
         suppressed = self._suppressed_datakeys()
-        for entry in get_readable_contributions(self):
+        for entry in _get_readable_contributions(self):
             match entry:
                 case (device, Format.CHILD):
                     if isinstance(device, AsyncReadable):
@@ -722,9 +722,13 @@ def walk_readable_formats(
 ) -> dict[Device, StandardReadableFormat] | dict[SignalR, StandardReadableFormat]:
     """Retrieve the readable children below a device whose format is in `match`.
 
-    Walks the readable tree from `get_readable_contributions()`, following `CHILD`
-    entries, rather than the Device tree. It reads the registry rather than calling
-    the verbs, so it does no I/O.
+    Walks the readable tree of what the verbs of each `StandardReadable` read,
+    following `CHILD` entries, rather than the Device tree. It reads the registry
+    rather than calling the verbs, so it does no I/O.
+
+    If `device` is not a `StandardReadable`, the nearest `StandardReadable`s below
+    it in the Device tree are walked instead, and likewise for a `CHILD` entry that
+    is not one. Below a `StandardReadable` only registered children are walked.
 
     :param device: Root device to start from, which is not included.
     :param match: Only children with one of these formats are returned.
@@ -733,14 +737,18 @@ def walk_readable_formats(
         only the nearest matches are returned.
     :return: A dictionary mapping each matching Device to its format, in walk order.
     """
+    readables = walk_devices(
+        device, match=StandardReadable, recurse_on_match=False, include_root=True
+    ).values()
     formats: dict[Device, StandardReadableFormat] = {}
-    for child, format in get_readable_contributions(device):
-        matches = format in match
-        if matches:
-            formats[child] = format
-        is_child = format is StandardReadableFormat.CHILD
-        if is_child and (recurse_on_match or not matches):
-            formats.update(walk_readable_formats(child, match, recurse_on_match))
+    for readable in readables:
+        for child, format in _get_readable_contributions(readable):
+            matches = format in match
+            if matches:
+                formats[child] = format
+            is_child = format is StandardReadableFormat.CHILD
+            if is_child and (recurse_on_match or not matches):
+                formats.update(walk_readable_formats(child, match, recurse_on_match))
     return formats
 
 
