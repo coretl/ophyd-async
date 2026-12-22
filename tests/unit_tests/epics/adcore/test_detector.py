@@ -1,6 +1,7 @@
 import pytest
 
 from ophyd_async.core import (
+    EnableDisable,
     StandardReadableFormat,
     StaticPathProvider,
     TriggerInfo,
@@ -216,14 +217,35 @@ def test_plugins_proc_is_reserved_for_proc_suffix(proc_suffix: str | None):
         )
 
 
-def test_cont_acq_detector_takes_the_cb_plugin_from_plugins():
+@pytest.mark.parametrize("cb_name", ["cb", "buffer"])
+async def test_cont_acq_detector_gates_with_the_cb_plugin_from_plugins(
+    cb_name: str, caplog: pytest.LogCaptureFixture
+):
     cb = adcore.NDCircularBuffIO("PREFIX:BUF:")
-    det = adcore.ContAcqDetector("PREFIX:", plugins={"cb": cb})
-    assert det.get_plugin("cb", adcore.NDCircularBuffIO) is cb
+    async with init_devices(mock=True):
+        det = adcore.ContAcqDetector("PREFIX:", plugins={cb_name: cb})
+    set_mock_value(cb.enable_callbacks, EnableDisable.DISABLE)
+    await det.stage()
+    assert await cb.enable_callbacks.get_value() == EnableDisable.ENABLE
+    assert ("Call it 'cb'" in caplog.text) == (cb_name != "cb")
 
 
-def test_cont_acq_detector_plugins_cb_must_be_a_circular_buffer():
-    with pytest.raises(TypeError, match=r"plugins\['cb'\] must be an NDCircularBuffIO"):
-        adcore.ContAcqDetector(
-            "PREFIX:", plugins={"cb": adcore.NDStatsIO("PREFIX:STAT:")}
-        )
+@pytest.mark.parametrize(
+    "plugins, error, match",
+    [
+        (
+            {"cb": adcore.NDStatsIO("PREFIX:STAT:")},
+            TypeError,
+            r"plugins\['cb'\] must be an NDCircularBuffIO, got NDStatsIO",
+        ),
+        (
+            {"stats": adcore.NDStatsIO("PREFIX:STAT:")},
+            ValueError,
+            r"No NDCircularBuffIO in plugins",
+        ),
+        (None, ValueError, r"No NDCircularBuffIO in plugins"),
+    ],
+)
+def test_cont_acq_detector_needs_a_cb_plugin(plugins, error, match):
+    with pytest.raises(error, match=match):
+        adcore.ContAcqDetector("PREFIX:", plugins=plugins)

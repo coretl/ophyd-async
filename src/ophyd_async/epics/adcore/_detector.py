@@ -9,6 +9,7 @@ from ophyd_async.core import (
     SignalR,
     StandardDetector,
     UnboundedDataLogic,
+    logger,
 )
 from ophyd_async.core import StandardReadableFormat as Format
 
@@ -130,6 +131,34 @@ def plugins_with_proc(
     return plugins, proc
 
 
+def _find_cb_plugin(plugins: Mapping[str, NDPluginBaseIO]) -> NDCircularBuffIO:
+    """Find the circular buffer plugin that gates continuous acquisition.
+
+    This is the plugin called "cb", or failing that the first `NDCircularBuffIO`
+    in `plugins`, with a warning.
+
+    :param plugins: The detector's plugins
+    :returns: The circular buffer plugin
+    :raises TypeError: If the plugin called "cb" is not an `NDCircularBuffIO`
+    :raises ValueError: If there is no `NDCircularBuffIO` in `plugins`
+    """
+    if "cb" in plugins:
+        cb = plugins["cb"]
+        if not isinstance(cb, NDCircularBuffIO):
+            msg = f"plugins['cb'] must be an NDCircularBuffIO, got {type(cb).__name__}"
+            raise TypeError(msg)
+        return cb
+    for name, plugin in plugins.items():
+        if isinstance(plugin, NDCircularBuffIO):
+            logger.warning(
+                f"No plugin called 'cb', so using plugins['{name}'] to gate "
+                "acquisition. Call it 'cb' to silence this warning"
+            )
+            return plugin
+    msg = "No NDCircularBuffIO in plugins, pass one as plugins['cb']"
+    raise ValueError(msg)
+
+
 class ContAcqDetector(AreaDetector[ADBaseIOT]):
     """Create an continuously acquiring AreaDetector instance.
 
@@ -137,15 +166,13 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
     :param writer_factories: Factories for file writer plugins and their data logics
     :param driver_cls: IO class for the driver, defaults to ADBaseIO
     :param driver_suffix: Suffix for the driver PV, defaults to "cam1:"
-    :param cb_suffix:
-        Suffix for the circular buffer plugin PV if plugins has no "cb",
-        defaults to "CB1:"
     :param proc_suffix: Suffix for the NDProcessIO plugin PV, if any, defaults to None
     :param num_frames_to_skip:
         Incoming frames to skip before each CB gate opening, defaults to 0
     :param plugins:
         Additional areaDetector plugins to include. "proc" is reserved: use
-        proc_suffix instead. "cb", if given, is the circular buffer plugin.
+        proc_suffix instead. The `NDCircularBuffIO` called "cb", or failing
+        that the first one, gates acquisition.
     :param config_sigs: Additional signals to include in configuration
     :param name: Name for the detector device
     """
@@ -156,7 +183,6 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
         *writer_factories: ADWriterFactory,
         driver_cls: type[ADBaseIOT] = ADBaseIO,
         driver_suffix: str = "cam1:",
-        cb_suffix: str = "CB1:",
         proc_suffix: str | None = None,
         num_frames_to_skip: int = 0,
         plugins: dict[str, NDPluginBaseIO] | None = None,
@@ -165,12 +191,7 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
     ) -> None:
         driver = driver_cls(prefix + driver_suffix)
         plugins, proc = plugins_with_proc(plugins, prefix, proc_suffix)
-        if "cb" not in plugins:
-            plugins["cb"] = NDCircularBuffIO(prefix + cb_suffix)
-        cb_plugin = plugins["cb"]
-        if not isinstance(cb_plugin, NDCircularBuffIO):
-            msg = f"plugins['cb'] must be an NDCircularBuffIO, got {type(cb_plugin)}"
-            raise TypeError(msg)
+        cb_plugin = _find_cb_plugin(plugins)
         super().__init__(
             driver,
             prefix,
