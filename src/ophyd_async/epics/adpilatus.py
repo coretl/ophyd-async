@@ -13,7 +13,7 @@ from ophyd_async.core import (
     SignalDict,
     SignalR,
     SignalRW,
-    StrictEnum,
+    SubsetEnum,
     SupersetEnum,
     TriggerableCommand,
 )
@@ -44,7 +44,7 @@ __all__ = [
 _MAX_NUM_IMAGE = 999_999
 
 
-class PilatusTriggerMode(StrictEnum):
+class PilatusTriggerMode(SubsetEnum):
     """Trigger modes for ADPilatus detector."""
 
     INTERNAL = "Internal"

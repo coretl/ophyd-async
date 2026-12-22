@@ -12,7 +12,7 @@ from ophyd_async.core import (
     SignalDict,
     SignalR,
     SignalRW,
-    StrictEnum,
+    SubsetEnum,
 )
 from ophyd_async.epics.adcore import NDProcessIO
 
@@ -38,7 +38,7 @@ __all__ = [
 ]
 
 
-class KinetixTriggerMode(StrictEnum):
+class KinetixTriggerMode(SubsetEnum):
     """Trigger mode for ADKinetix detector."""
 
     INTERNAL = "Internal"
@@ -46,7 +46,7 @@ class KinetixTriggerMode(StrictEnum):
     GATE = "Exp. Gate"
 
 
-class KinetixReadoutMode(StrictEnum):
+class KinetixReadoutMode(SubsetEnum):
     """Readout mode for ADKinetix detector."""
 
     SENSITIVITY = "1"

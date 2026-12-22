@@ -12,7 +12,7 @@ from ophyd_async.core import (
     SignalDict,
     SignalR,
     SignalRW,
-    StrictEnum,
+    SubsetEnum,
 )
 from ophyd_async.epics.adcore import (
     ADAcquireLogic,
@@ -39,7 +39,7 @@ _MIN_DEAD_TIME = 0.1
 _MAX_NUM_IMAGE = 999_999
 
 
-class Andor2TriggerMode(StrictEnum):
+class Andor2TriggerMode(SubsetEnum):
     """Trigger modes for ADAndor detector."""
 
     INTERNAL = "Internal"
