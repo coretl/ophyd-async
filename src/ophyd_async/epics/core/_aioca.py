@@ -4,12 +4,13 @@ import os
 import sys
 import typing
 from collections.abc import Mapping, Sequence
-from functools import cache
+from functools import cache, partial
 from math import isnan, nan
 from typing import Any, Generic, cast
 
 import numpy as np
 from aioca import (
+    DBE_PROPERTY,
     FORMAT_CTRL,
     FORMAT_RAW,
     FORMAT_TIME,
@@ -270,6 +271,77 @@ def _use_pyepics_context_if_imported():
         ca.use_initial_context()
 
 
+class _PvMonitors:
+    """Monitors the connection of a set of PVs, and gives their values at connect.
+
+    Each PV has a single monitor, which updates on connect, disconnect and change of
+    a property such as units, but not on change of value.
+    """
+
+    def __init__(self):
+        self._subscriptions: dict[str, Subscription] = {}
+        self._first_values: dict[str, asyncio.Future[AugmentedValue]] = {}
+        self._connected_pvs: set[str] = set()
+        self._all_connected = False
+        self._callback: Callback[bool] | None = None
+
+    def open(self, *pvs: str) -> None:
+        """Start monitoring the given PVs instead of any existing ones."""
+        self.close()
+        loop = asyncio.get_running_loop()
+        for pv in set(pvs):
+            self._first_values[pv] = loop.create_future()
+            self._subscriptions[pv] = camonitor(
+                pv,
+                partial(self._on_update, pv),
+                events=DBE_PROPERTY,
+                format=FORMAT_CTRL,
+                notify_disconnect=True,
+            )
+
+    def close(self) -> None:
+        """Stop monitoring, which reports the PVs as disconnected."""
+        for subscription in self._subscriptions.values():
+            subscription.close()
+        self._subscriptions.clear()
+        self._first_values.clear()
+        self._connected_pvs.clear()
+        self._report_change()
+
+    async def wait_for_first_value(self, pv: str, timeout: float) -> AugmentedValue:
+        """Wait for a PV to connect and return the value it had when it did."""
+        try:
+            return await asyncio.wait_for(self._first_values[pv], timeout)
+        except TimeoutError as exc:
+            logger.debug(f"signal ca://{pv} timed out")
+            raise NotConnectedError(f"ca://{pv}") from exc
+
+    def set_callback(self, callback: Callback[bool] | None) -> None:
+        """Call back with whether all PVs are connected, now and on each change."""
+        self._callback = callback
+        if callback:
+            callback(self._all_connected)
+
+    def _on_update(self, pv: str, value: AugmentedValue | CANothing) -> None:
+        if isinstance(value, CANothing):
+            self._connected_pvs.discard(pv)
+        else:
+            self._connected_pvs.add(pv)
+            if not self._first_values[pv].done():
+                self._first_values[pv].set_result(value)
+        self._report_change()
+
+    def _report_change(self) -> None:
+        all_connected = (
+            bool(self._subscriptions)
+            and self._connected_pvs == self._subscriptions.keys()
+        )
+        if all_connected != self._all_connected:
+            self._all_connected = all_connected
+            if self._callback:
+                self._callback(all_connected)
+
+
 class CaSignalBackend(EpicsSignalBackend[SignalDatatypeT]):
     """Backend for a signal to interact with PVs over channel access."""
 
@@ -283,6 +355,7 @@ class CaSignalBackend(EpicsSignalBackend[SignalDatatypeT]):
         self.converter: CaConverter = DisconnectedCaConverter(float, dbr.DBR_DOUBLE)
         self.initial_values: dict[str, AugmentedValue] = {}
         self.subscription: Subscription | None = None
+        self._monitors = _PvMonitors()
         self._all_updates = _all_updates()
         super().__init__(datatype, read_pv, write_pv, options)
 
@@ -290,26 +363,29 @@ class CaSignalBackend(EpicsSignalBackend[SignalDatatypeT]):
         return f"ca://{self.read_pv if read else self.write_pv}"
 
     async def _store_initial_value(self, pv: str, timeout: float):
-        try:
-            self.initial_values[pv] = await caget(
-                pv, format=FORMAT_CTRL, timeout=timeout
-            )
-        except CANothing as exc:
-            logger.debug(f"signal ca://{pv} timed out")
-            raise NotConnectedError(f"ca://{pv}") from exc
+        self.initial_values[pv] = await self._monitors.wait_for_first_value(pv, timeout)
 
     async def connect(self, timeout: float):
         _use_pyepics_context_if_imported()
-        if self.read_pv != self.write_pv:
-            # Different, need to connect both
-            await wait_for_connection(
-                read_pv=self._store_initial_value(self.read_pv, timeout=timeout),
-                write_pv=self._store_initial_value(self.write_pv, timeout=timeout),
-            )
-        else:
-            # The same, so only need to connect one
-            await self._store_initial_value(self.read_pv, timeout=timeout)
-        self.converter = make_converter(self.datatype, self.initial_values)
+        self._monitors.open(self.read_pv, self.write_pv)
+        try:
+            if self.read_pv != self.write_pv:
+                # Different, need to connect both
+                await wait_for_connection(
+                    read_pv=self._store_initial_value(self.read_pv, timeout=timeout),
+                    write_pv=self._store_initial_value(self.write_pv, timeout=timeout),
+                )
+            else:
+                # The same, so only need to connect one
+                await self._store_initial_value(self.read_pv, timeout=timeout)
+            self.converter = make_converter(self.datatype, self.initial_values)
+        except BaseException:
+            # Including a cancel, so a failed connect never leaves a monitor behind
+            self._monitors.close()
+            raise
+
+    def set_connected_callback(self, callback: Callback[bool] | None) -> None:
+        self._monitors.set_callback(callback)
 
     async def _caget(self, pv: str, format: Format) -> AugmentedValue:
         return await caget(
@@ -414,28 +490,35 @@ class CaCommandBackend(EpicsCommandBackend):
     """
 
     def __init__(self, write_pv: str = "", execute_value: int = 1):
+        self._monitors = _PvMonitors()
         super().__init__(write_pv, execute_value)
 
     def source(self, name: str) -> str:
         return f"ca://{self.write_pv}"
 
     async def connect(self, timeout: float) -> None:
+        self._monitors.open(self.write_pv)
         try:
-            value = await caget(self.write_pv, format=FORMAT_CTRL, timeout=timeout)
-        except CANothing as exc:
-            raise NotConnectedError(f"ca://{self.write_pv}") from exc
-        pv_dbr, is_array = _dbr_and_is_array(value)
-        if is_array:
-            raise TypeError(
-                f"ca://{self.write_pv} is an array PV; "
-                "CaCommandBackend requires a scalar numeric PV"
-            )
-        if pv_dbr not in _SCALAR_NUMERIC_DBRS:
-            raise TypeError(
-                f"ca://{self.write_pv} is not a numeric PV "
-                f"(dbr={pv_dbr}); "
-                "CaCommandBackend requires a scalar numeric PV"
-            )
+            value = await self._monitors.wait_for_first_value(self.write_pv, timeout)
+            pv_dbr, is_array = _dbr_and_is_array(value)
+            if is_array:
+                raise TypeError(
+                    f"ca://{self.write_pv} is an array PV; "
+                    "CaCommandBackend requires a scalar numeric PV"
+                )
+            if pv_dbr not in _SCALAR_NUMERIC_DBRS:
+                raise TypeError(
+                    f"ca://{self.write_pv} is not a numeric PV "
+                    f"(dbr={pv_dbr}); "
+                    "CaCommandBackend requires a scalar numeric PV"
+                )
+        except BaseException:
+            # Including a cancel, so a failed connect never leaves a monitor behind
+            self._monitors.close()
+            raise
+
+    def set_connected_callback(self, callback: Callback[bool] | None) -> None:
+        self._monitors.set_callback(callback)
 
     async def execute(self) -> None:
         await caput(self.write_pv, self._execute_value, wait=True, timeout=None)

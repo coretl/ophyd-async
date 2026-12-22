@@ -119,6 +119,16 @@ class SignalBackend(ABC, Generic[SignalDatatypeT]):
     def set_callback(self, callback: Callback[Reading[SignalDatatypeT]] | None) -> None:
         """Observe changes to the current value, timestamp and severity."""
 
+    def set_connected_callback(self, callback: Callback[bool] | None) -> None:
+        """Call back with whether the backend is connected, now and on each change.
+
+        The default is for a backend that is always connected.
+
+        :param callback: What to call, or None to stop calling it.
+        """
+        if callback:
+            callback(True)
+
 
 _primitive_dtype: dict[type[Primitive], Dtype] = {
     bool: "boolean",
