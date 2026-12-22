@@ -137,14 +137,15 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
     :param writer_factories: Factories for file writer plugins and their data logics
     :param driver_cls: IO class for the driver, defaults to ADBaseIO
     :param driver_suffix: Suffix for the driver PV, defaults to "cam1:"
-    :param cb_suffix: Suffix for the circular buffer plugin PV, defaults to "CB1:"
-    :param cb_plugin_name: Attribute name of the circular buffer plugin
+    :param cb_suffix:
+        Suffix for the circular buffer plugin PV if plugins has no "cb",
+        defaults to "CB1:"
     :param proc_suffix: Suffix for the NDProcessIO plugin PV, if any, defaults to None
     :param num_frames_to_skip:
         Incoming frames to skip before each CB gate opening, defaults to 0
     :param plugins:
         Additional areaDetector plugins to include. "proc" is reserved: use
-        proc_suffix instead. So is the name cb_plugin_name.
+        proc_suffix instead. "cb", if given, is the circular buffer plugin.
     :param config_sigs: Additional signals to include in configuration
     :param name: Name for the detector device
     """
@@ -156,7 +157,6 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
         driver_cls: type[ADBaseIOT] = ADBaseIO,
         driver_suffix: str = "cam1:",
         cb_suffix: str = "CB1:",
-        cb_plugin_name: str = "cb",
         proc_suffix: str | None = None,
         num_frames_to_skip: int = 0,
         plugins: dict[str, NDPluginBaseIO] | None = None,
@@ -164,21 +164,20 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
         name: str = "",
     ) -> None:
         driver = driver_cls(prefix + driver_suffix)
-        cb_plugin = NDCircularBuffIO(prefix + cb_suffix, name=cb_plugin_name)
         plugins, proc = plugins_with_proc(plugins, prefix, proc_suffix)
-        if cb_plugin_name in plugins:
-            msg = (
-                "Pass cb_plugin_name to name the circular buffer plugin, "
-                f"not plugins[{cb_plugin_name!r}]"
-            )
-            raise ValueError(msg)
+        if "cb" not in plugins:
+            plugins["cb"] = NDCircularBuffIO(prefix + cb_suffix)
+        cb_plugin = plugins["cb"]
+        if not isinstance(cb_plugin, NDCircularBuffIO):
+            msg = f"plugins['cb'] must be an NDCircularBuffIO, got {type(cb_plugin)}"
+            raise TypeError(msg)
         super().__init__(
             driver,
             prefix,
             *writer_factories,
             acquire_logic=ADContAcqAcquireLogic(driver, cb_plugin, num_frames_to_skip),
             trigger_logic=ADContAcqTriggerLogic(driver, cb_plugin, proc),
-            plugins={**plugins, cb_plugin_name: cb_plugin},
+            plugins=plugins,
             config_sigs=config_sigs,
             name=name,
         )

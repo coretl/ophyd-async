@@ -216,13 +216,14 @@ def test_plugins_proc_is_reserved_for_proc_suffix(proc_suffix: str | None):
         )
 
 
-@pytest.mark.parametrize("cb_plugin_name", ["cb", "buffer"])
-def test_cont_acq_detector_plugins_cannot_reuse_the_cb_plugin_name(cb_plugin_name):
-    with pytest.raises(
-        ValueError, match=r"Pass cb_plugin_name to name the circular buffer plugin"
-    ):
+def test_cont_acq_detector_takes_the_cb_plugin_from_plugins():
+    cb = adcore.NDCircularBuffIO("PREFIX:BUF:")
+    det = adcore.ContAcqDetector("PREFIX:", plugins={"cb": cb})
+    assert det.get_plugin("cb", adcore.NDCircularBuffIO) is cb
+
+
+def test_cont_acq_detector_plugins_cb_must_be_a_circular_buffer():
+    with pytest.raises(TypeError, match=r"plugins\['cb'\] must be an NDCircularBuffIO"):
         adcore.ContAcqDetector(
-            "PREFIX:",
-            cb_plugin_name=cb_plugin_name,
-            plugins={cb_plugin_name: adcore.NDStatsIO("PREFIX:STAT:")},
+            "PREFIX:", plugins={"cb": adcore.NDStatsIO("PREFIX:STAT:")}
         )
