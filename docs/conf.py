@@ -159,6 +159,7 @@ obj_ignore = [
     "ophyd_async.core._flyable.CtxT",
     "ophyd_async.core._detector.DataProviderT",
     "ophyd_async.core._detector.DataLogicT",
+    "ophyd_async.core._detector.DetectorCtx",
     "ophyd_async.core._utils.P",
     "ophyd_async.core._utils.P.args",
     "ophyd_async.core._utils.P.kwargs",
@@ -195,12 +196,6 @@ obj_ignore = [
     "0.001",
     "1.0",
     "bluesky.protocols.T_co",
-    # TypeVars documented on StandardFlyable, added in #1359
-    "PrepareT",
-    "CtxT",
-    # The context DetectorLogic threads from prepare to unstage, private
-    # because nothing outside StandardDetector constructs or inspects one
-    "ophyd_async.core._detector.DetectorCtx",
 ]
 nitpick_ignore = []
 for var in obj_ignore:
