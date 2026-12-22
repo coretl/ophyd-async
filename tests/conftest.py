@@ -4,8 +4,10 @@ import pprint
 import shutil
 import signal
 import subprocess
+import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -368,6 +370,12 @@ def docker_composer():
         if wait_time is not None:
             time.sleep(wait_time)
 
+        # Keep reading the output, as a full pipe blocks a service that logs a lot
+        # and it then never stops
+        assert process.stdout is not None
+        drain = threading.Thread(target=deque, args=(process.stdout, 0), daemon=True)
+        drain.start()
+
         yield  # at this point service is expected to have started
 
         try:
@@ -383,12 +391,12 @@ def docker_composer():
         except ProcessLookupError:
             pass  # Already exited
 
-        # Close stdout to avoid ResourceWarning
-        if process.stdout:
-            process.stdout.close()
-
         # Ensure process has exited
         process.wait(timeout=stop_timeout)
+
+        # Close stdout to avoid ResourceWarning
+        drain.join(timeout=stop_timeout)
+        process.stdout.close()
 
     yield inner_docker_composer
 

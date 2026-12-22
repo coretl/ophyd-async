@@ -142,24 +142,6 @@ def find_proc_plugin(
     )
 
 
-def _find_cb_plugin(plugins: Mapping[str, NDPluginBaseIO] | None) -> NDCircularBuffIO:
-    """Find the circular buffer plugin that gates continuous acquisition.
-
-    This is the plugin called "cb", or failing that the first `NDCircularBuffIO`
-    in `plugins`, with a warning.
-
-    :param plugins: The detector's plugins
-    :returns: The circular buffer plugin
-    :raises TypeError: If the plugin called "cb" is not an `NDCircularBuffIO`
-    :raises ValueError: If there is no `NDCircularBuffIO` in `plugins`
-    """
-    cb = _find_plugin(plugins, NDCircularBuffIO, "cb", "gate acquisition")
-    if cb is None:
-        msg = "No NDCircularBuffIO in plugins, pass one as plugins['cb']"
-        raise ValueError(msg)
-    return cb
-
-
 def _find_plugin(
     plugins: Mapping[str, NDPluginBaseIO] | None,
     plugin_type: type[NDPluginBaseIOT],
@@ -225,7 +207,10 @@ class ContAcqDetector(AreaDetector[ADBaseIOT]):
         name: str = "",
     ) -> None:
         driver = driver_cls(prefix + driver_suffix)
-        cb_plugin = _find_cb_plugin(plugins)
+        cb_plugin = _find_plugin(plugins, NDCircularBuffIO, "cb", "gate acquisition")
+        if cb_plugin is None:
+            msg = "No NDCircularBuffIO in plugins, pass one as plugins['cb']"
+            raise ValueError(msg)
         proc = find_proc_plugin(plugins)
         super().__init__(
             driver,
