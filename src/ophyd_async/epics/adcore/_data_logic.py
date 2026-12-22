@@ -228,6 +228,7 @@ class ADHDFDataLogic(UnboundedDataLogic[StreamResourceDataProvider]):
         await self.writer.num_frames_flush.set(frames_per_chunk)
         # Setup the HDF writer
         await asyncio.gather(
+            # Whole frames per chunk, so chunk_shape is right
             self.writer.chunk_size_auto.set(True),
             self.writer.num_extra_dims.set(0),
             self.writer.lazy_open.set(True),
